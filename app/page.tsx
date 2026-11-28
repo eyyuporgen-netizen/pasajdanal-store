@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
 import {
   ShoppingBag,
@@ -21,6 +21,11 @@ import {
   RotateCcw,
   CreditCard,
   Layers,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Video,
 } from "lucide-react";
 
 const supabase = createClient(
@@ -65,21 +70,134 @@ export default function PasajdanalStore() {
   const [orderSuccess, setOrderSuccess] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
 
-  // Akıllı Müşteri Asistanı State
+  // Sesli, Görüntülü & Yazılı AI Karakter State
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState("");
+  const [isThinking, setIsThinking] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [avatarImgError, setAvatarImgError] = useState(false);
+  const recognitionRef = useRef<any>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
   const [chatMessages, setChatMessages] = useState<
     { role: "bot" | "user"; text: string }[]
   >([
     {
       role: "bot",
-      text: "Hoş geldiniz! Ben PASAJDANAL Dijital Alışveriş Danışmanı. Ürün özellikleri, stok durumu veya teslimat süreci hakkında size nasıl yardımcı olabilirim?",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir veya aşağıdan yazarak ürün ve siparişleriniz hakkında bilgi alabilirsiniz.",
     },
   ]);
 
   useEffect(() => {
     fetchProducts();
   }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages, isThinking]);
+
+  const speakText = (text: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    if (!voiceEnabled) return;
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "tr-TR";
+    utterance.rate = 1.02;
+    utterance.pitch = 0.96;
+
+    const voices = window.speechSynthesis.getVoices();
+    const trVoice = voices.find((v) =>
+      v.lang.toLowerCase().includes("tr")
+    );
+    if (trVoice) utterance.voice = trVoice;
+
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const toggleListening = () => {
+    if (typeof window === "undefined") return;
+    const SpeechRecognition =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      alert(
+        "Tarayıcınız sesli girişi desteklemiyor. Lütfen mesajınızı yazarak gönderin."
+      );
+      return;
+    }
+
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    window.speechSynthesis?.cancel();
+    setIsSpeaking(false);
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "tr-TR";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => setIsListening(true);
+    recognition.onresult = (event: any) => {
+      const transcript = event.results[0][0].transcript;
+      setIsListening(false);
+      if (transcript) {
+        sendAssistantMessage(transcript);
+      }
+    };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
+
+    recognitionRef.current = recognition;
+    recognition.start();
+  };
+
+  async function sendAssistantMessage(textToSend: string) {
+    const cleanText = textToSend.trim();
+    if (!cleanText || isThinking) return;
+
+    setChatMessages((prev) => [...prev, { role: "user", text: cleanText }]);
+    setChatInput("");
+    setIsThinking(true);
+
+    try {
+      const res = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: cleanText }),
+      });
+      const data = await res.json();
+      const reply =
+        data?.reply ||
+        "Size memnuniyetle yardımcı olurum. Ürün adını tekrar paylaşabilir misiniz?";
+
+      setChatMessages((prev) => [...prev, { role: "bot", text: reply }]);
+      speakText(reply);
+    } catch {
+      const fallback =
+        "Şu an bağlantıda kısa bir gecikme yaşanıyor. Lütfen tekrar deneyin.";
+      setChatMessages((prev) => [...prev, { role: "bot", text: fallback }]);
+      speakText(fallback);
+    } finally {
+      setIsThinking(false);
+    }
+  }
+
+  function handleChatSend(e: React.FormEvent) {
+    e.preventDefault();
+    sendAssistantMessage(chatInput);
+  }
 
   async function fetchProducts() {
     setLoading(true);
@@ -126,7 +244,6 @@ export default function PasajdanalStore() {
             description: (row.description || "").trim(),
           };
         })
-        // Sadece geçerli görseli (http/https) ve 0'dan büyük fiyatı olan ürünleri göster
         .filter(
           (item) =>
             item.image_url.startsWith("http") &&
@@ -135,13 +252,10 @@ export default function PasajdanalStore() {
         );
 
       setProducts(normalized);
-    } else if (error) {
-      console.error("Supabase veri hatası:", error.message);
     }
     setLoading(false);
   }
 
-  // Kategorileri ve her kategorideki ürün sayısını otomatik hesapla
   const categoryStats = useMemo(() => {
     const counts: Record<string, number> = {};
     products.forEach((p) => {
@@ -256,44 +370,6 @@ export default function PasajdanalStore() {
     }
   }
 
-  function handleChatSend(e: React.FormEvent) {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-    const question = chatInput.trim();
-    setChatMessages((prev) => [...prev, { role: "user", text: question }]);
-    setChatInput("");
-
-    const qLower = question.toLowerCase();
-    const matched = products.find((p) =>
-      p.title
-        .toLowerCase()
-        .split(" ")
-        .some((word) => word.length > 3 && qLower.includes(word))
-    );
-
-    let reply = "";
-    if (matched) {
-      reply = `${matched.title} ürünümüz şu an stoklarımızda mevcuttur. Güncel satış fiyatı ${matched.price.toFixed(
-        2
-      )} TL'dir ve aynı gün özenle paketlenerek kargoya teslim edilmektedir.`;
-    } else if (qLower.includes("kargo")) {
-      reply =
-        "500 TL ve üzeri tüm alışverişlerinizde kargo tamamen ücretsizdir. Siparişleriniz 24 saat içinde kargoya teslim edilir.";
-    } else if (qLower.includes("garanti") || qLower.includes("iade")) {
-      reply =
-        "Tüm ürünlerimiz %100 orijinal olup PASAJDANAL güvencesi altındadır. 14 gün içinde koşulsuz iade ve değişim hakkınız vardır.";
-    } else {
-      reply =
-        products.length > 0
-          ? `Mağazamızda şu an ${products.length} adet seçkin ürün yer alıyor. Aradığınız ürünün adını yazarsanız fiyat ve stok bilgisini hemen paylaşabilirim.`
-          : "Yeni sezon ürünlerimiz vitrinimize yükleniyor. Kısa süre içinde tüm koleksiyonumuzu inceleyebilirsiniz.";
-    }
-
-    setTimeout(() => {
-      setChatMessages((prev) => [...prev, { role: "bot", text: reply }]);
-    }, 350);
-  }
-
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans antialiased selection:bg-[#0057FF] selection:text-white">
       {/* Üst Bilgilendirme Şeridi */}
@@ -315,7 +391,6 @@ export default function PasajdanalStore() {
       {/* Global Marka Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Bitişik Büyük Harfli Kurumsal Logo */}
           <a
             href="/"
             onClick={(e) => {
@@ -333,7 +408,6 @@ export default function PasajdanalStore() {
             </span>
           </a>
 
-          {/* Modern Arama Çubuğu */}
           <div className="flex-1 max-w-2xl relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
             <input
@@ -353,7 +427,6 @@ export default function PasajdanalStore() {
             )}
           </div>
 
-          {/* Sepet Butonu */}
           <button
             onClick={() => setIsCartOpen(true)}
             className="relative flex items-center gap-2.5 bg-slate-950 hover:bg-[#0057FF] text-white transition-colors px-4 sm:px-5 py-2.5 rounded-full font-semibold text-sm shadow-xs shrink-0"
@@ -369,7 +442,7 @@ export default function PasajdanalStore() {
         {/* Dinamik Kategori Navigasyonu */}
         {categoryStats.length > 1 && (
           <nav className="border-t border-slate-100 bg-white">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 overflow-x-auto py-2.5 no-scrollbar">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 overflow-x-auto py-2.5">
               {categoryStats.map((cat) => {
                 const active = selectedCategory === cat.name;
                 return (
@@ -452,15 +525,18 @@ export default function PasajdanalStore() {
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <button
-                  onClick={() => setIsChatOpen(true)}
-                  className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold px-6 py-3.5 rounded-full text-sm transition"
+                  onClick={() => {
+                    setIsChatOpen(true);
+                    speakText(chatMessages[0].text);
+                  }}
+                  className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold px-6 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2"
                 >
-                  Ürün Danışmanına Sor
+                  <Video className="w-4 h-4 text-blue-300" />
+                  <span>Görüntülü & Sesli Danışman</span>
                 </button>
               </div>
             </div>
 
-            {/* Dekoratif Arka Plan Işığı */}
             <div className="absolute -right-24 -bottom-24 w-96 h-96 bg-blue-400/20 rounded-full blur-3xl pointer-events-none" />
             <div className="absolute right-16 top-10 w-64 h-64 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none" />
           </div>
@@ -615,7 +691,6 @@ export default function PasajdanalStore() {
                 className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col justify-between hover:shadow-xl hover:border-blue-200 transition-all duration-300 group"
               >
                 <div>
-                  {/* Stüdyo Beyaz Arka Planlı Ürün Görseli */}
                   <div className="relative aspect-square bg-white p-4 sm:p-6 flex items-center justify-center overflow-hidden border-b border-slate-100">
                     <img
                       src={product.image_url}
@@ -624,7 +699,6 @@ export default function PasajdanalStore() {
                       className="w-full h-full object-contain cursor-pointer group-hover:scale-105 transition-transform duration-500"
                     />
 
-                    {/* Hızlı İncele Butonu */}
                     <button
                       onClick={() => setSelectedProduct(product)}
                       title="Hızlı İncele"
@@ -640,7 +714,6 @@ export default function PasajdanalStore() {
                     )}
                   </div>
 
-                  {/* Ürün Bilgisi */}
                   <div className="p-4 pb-2">
                     <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#0057FF] bg-blue-50/80 px-2.5 py-0.5 rounded-md mb-2">
                       {product.category}
@@ -654,7 +727,6 @@ export default function PasajdanalStore() {
                   </div>
                 </div>
 
-                {/* Fiyat ve Sepet Aksiyonu */}
                 <div className="p-4 pt-2">
                   <div className="flex items-baseline justify-between mb-3">
                     <div>
@@ -728,17 +800,6 @@ export default function PasajdanalStore() {
                     {selectedProduct.description ||
                       `${selectedProduct.title} — PASAJDANAL kalite kontrol standartlarından geçirilmiş olup orijinal ambalajında, adınıza faturalı olarak aynı gün kargoya teslim edilir.`}
                   </p>
-
-                  <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
-                    <div className="flex items-center gap-2">
-                      <Truck className="w-4 h-4 text-[#0057FF]" />
-                      <span>24 saat içinde hızlı kargo teslimatı</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-[#0057FF]" />
-                      <span>PASAJDANAL Resmi Satıcı Garantisi</span>
-                    </div>
-                  </div>
                 </div>
 
                 <div className="mt-6 pt-4 border-t border-slate-100">
@@ -790,7 +851,6 @@ export default function PasajdanalStore() {
                 </button>
               </div>
 
-              {/* Ücretsiz Kargo İlerleme Çubuğu */}
               {cart.length > 0 && (
                 <div className="mt-4 bg-blue-50/80 border border-blue-100 rounded-xl p-3">
                   <p className="text-xs font-semibold text-slate-800">
@@ -983,23 +1043,123 @@ export default function PasajdanalStore() {
         </div>
       )}
 
-      {/* Sağ Alt 7/24 Dijital Danışman */}
+      {/* Sağ Alt Sesli, Görüntülü & Yazılı Marka Karakteri (Canlı Destek) */}
       <div className="fixed bottom-5 right-5 z-40">
         {isChatOpen ? (
-          <div className="bg-white border border-slate-200 shadow-2xl rounded-3xl w-80 sm:w-96 overflow-hidden">
-            <div className="bg-slate-950 text-white p-4 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="font-bold text-sm">PASAJDANAL Danışman</span>
+          <div className="bg-white border border-slate-200 shadow-2xl rounded-3xl w-[340px] sm:w-[390px] overflow-hidden">
+            {/* Görüntülü Karakter Video Sahnesi */}
+            <div className="relative bg-gradient-to-b from-slate-900 via-[#071D49] to-slate-950 text-white p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-[11px] font-bold tracking-wider uppercase text-blue-200">
+                    CANLI GÖRÜNTÜLÜ & SESLİ DANIŞMAN
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => {
+                      const next = !voiceEnabled;
+                      setVoiceEnabled(next);
+                      if (!next) {
+                        window.speechSynthesis?.cancel();
+                        setIsSpeaking(false);
+                      }
+                    }}
+                    title={voiceEnabled ? "Sesi Kapat" : "Sesi Aç"}
+                    className="p-1.5 hover:bg-white/10 rounded-lg transition"
+                  >
+                    {voiceEnabled ? (
+                      <Volume2 className="w-4 h-4 text-blue-300" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-slate-400" />
+                    )}
+                  </button>
+                  <button
+                    onClick={() => {
+                      window.speechSynthesis?.cancel();
+                      setIsSpeaking(false);
+                      setIsChatOpen(false);
+                    }}
+                    className="p-1.5 hover:bg-white/10 rounded-lg transition"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-              <button
-                onClick={() => setIsChatOpen(false)}
-                className="p-1 hover:bg-white/10 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              {/* Animasyonlu Karakter Portresi */}
+              <div className="flex flex-col items-center py-2">
+                <div className="relative">
+                  {isSpeaking && (
+                    <>
+                      <span className="absolute -inset-2 rounded-full border-2 border-blue-400/60 animate-ping" />
+                      <span className="absolute -inset-1 rounded-full border-2 border-emerald-400/70 animate-pulse" />
+                    </>
+                  )}
+                  <div
+                    className={`w-24 h-24 rounded-full overflow-hidden border-2 shadow-xl bg-slate-800 flex items-center justify-center transition-transform duration-300 ${
+                      isSpeaking
+                        ? "border-emerald-400 scale-105"
+                        : isListening
+                        ? "border-rose-400 scale-105"
+                        : "border-blue-400/60"
+                    }`}
+                  >
+                    {!avatarImgError ? (
+                      <img
+                        src="/kadir-avatar.png"
+                        alt="Kadir - PASAJDANAL Danışman"
+                        onError={() => setAvatarImgError(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-[#0057FF] to-indigo-900 flex flex-col items-center justify-center text-white">
+                        <span className="text-2xl font-black">K</span>
+                        <span className="text-[9px] tracking-widest uppercase opacity-80">
+                          PASAJDANAL
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <p className="font-bold text-sm mt-2.5">
+                  Kadir • Satış & Ürün Danışmanı
+                </p>
+
+                {/* Canlı Durum & Ses Dalga Göstergesi */}
+                <div className="h-5 flex items-center justify-center mt-1">
+                  {isListening ? (
+                    <span className="text-[11px] font-semibold text-rose-300 flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-rose-400 animate-ping" />
+                      Sizi dinliyorum, konuşabilirsiniz...
+                    </span>
+                  ) : isSpeaking ? (
+                    <div className="flex items-center gap-1">
+                      <span className="w-1 h-3 bg-emerald-400 rounded-full animate-bounce" />
+                      <span className="w-1 h-4 bg-blue-300 rounded-full animate-bounce [animation-delay:120ms]" />
+                      <span className="w-1 h-2.5 bg-emerald-400 rounded-full animate-bounce [animation-delay:240ms]" />
+                      <span className="w-1 h-4 bg-blue-300 rounded-full animate-bounce [animation-delay:360ms]" />
+                      <span className="text-[11px] text-emerald-300 ml-1.5 font-medium">
+                        Konuşuyor...
+                      </span>
+                    </div>
+                  ) : isThinking ? (
+                    <span className="text-[11px] text-blue-200 animate-pulse">
+                      Katalog kontrol ediliyor...
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-300">
+                      Sesli konuşmak için mikrofona basın veya yazın
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="p-3.5 h-64 overflow-y-auto space-y-2.5 bg-slate-50 text-xs">
+
+            {/* Yazılı Mesaj Geçmişi */}
+            <div className="p-3.5 h-52 overflow-y-auto space-y-2.5 bg-slate-50 text-xs">
               {chatMessages.map((m, i) => (
                 <div
                   key={i}
@@ -1012,20 +1172,44 @@ export default function PasajdanalStore() {
                   {m.text}
                 </div>
               ))}
+              <div ref={chatEndRef} />
             </div>
+
+            {/* Mikrofon + Yazılı Giriş Çubuğu */}
             <form
               onSubmit={handleChatSend}
-              className="p-2.5 border-t border-slate-100 bg-white flex gap-2"
+              className="p-2.5 border-t border-slate-100 bg-white flex items-center gap-2"
             >
+              <button
+                type="button"
+                onClick={toggleListening}
+                title="Sesli Konuş"
+                className={`p-2.5 rounded-full transition shrink-0 ${
+                  isListening
+                    ? "bg-rose-600 text-white animate-pulse"
+                    : "bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-[#0057FF]"
+                }`}
+              >
+                {isListening ? (
+                  <MicOff className="w-4 h-4" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+              </button>
+
               <input
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Ürün, fiyat veya kargo sorun..."
+                placeholder={
+                  isListening ? "Dinleniyor..." : "Mesajınızı yazın..."
+                }
                 className="flex-1 text-xs px-3.5 py-2.5 bg-slate-100 rounded-full focus:bg-white focus:ring-2 focus:ring-[#0057FF]/20 outline-none"
               />
+
               <button
                 type="submit"
-                className="bg-[#0057FF] hover:bg-blue-700 text-white p-2.5 rounded-full transition"
+                disabled={isThinking}
+                className="bg-[#0057FF] hover:bg-blue-700 disabled:opacity-50 text-white p-2.5 rounded-full transition shrink-0"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -1033,11 +1217,31 @@ export default function PasajdanalStore() {
           </div>
         ) : (
           <button
-            onClick={() => setIsChatOpen(true)}
-            className="bg-slate-950 hover:bg-[#0057FF] text-white px-5 py-3.5 rounded-full shadow-xl flex items-center gap-2.5 font-bold text-xs sm:text-sm transition-colors"
+            onClick={() => {
+              setIsChatOpen(true);
+              speakText(chatMessages[0].text);
+            }}
+            className="bg-slate-950 hover:bg-[#0057FF] text-white pl-3 pr-5 py-2.5 rounded-full shadow-xl flex items-center gap-3 font-bold text-xs sm:text-sm transition-all border border-white/10 group"
           >
-            <MessageCircle className="w-5 h-5" />
-            <span>Canlı Destek</span>
+            <div className="relative w-9 h-9 rounded-full overflow-hidden bg-[#0057FF] flex items-center justify-center border border-white/20">
+              {!avatarImgError ? (
+                <img
+                  src="/kadir-avatar.png"
+                  alt="Kadir"
+                  onError={() => setAvatarImgError(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <MessageCircle className="w-4 h-4 text-white" />
+              )}
+              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-slate-950 rounded-full" />
+            </div>
+            <div className="text-left">
+              <p className="leading-none">Canlı Destek</p>
+              <p className="text-[10px] font-normal text-blue-200 mt-0.5">
+                Sesli & Görüntülü
+              </p>
+            </div>
           </button>
         )}
       </div>
@@ -1087,7 +1291,7 @@ export default function PasajdanalStore() {
                 <li>Aynı Gün Kargo & Teslimat</li>
                 <li>14 Gün Koşulsuz İade Garantisi</li>
                 <li>Kapıda Ödeme & Havale/EFT Seçenekleri</li>
-                <li>7/24 Dijital Müşteri Danışmanı</li>
+                <li>7/24 Sesli & Görüntülü Müşteri Danışmanı</li>
               </ul>
             </div>
           </div>
