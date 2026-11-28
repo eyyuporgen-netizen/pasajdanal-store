@@ -77,7 +77,7 @@ export default function PasajdanalStore() {
   async function fetchProducts() {
     setLoading(true);
     const { data, error } = await supabase
-      .from("cloned_products_queue")
+      .from("master_products")
       .select("*")
       .eq("is_published", true)
       .order("id", { ascending: false });
