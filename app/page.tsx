@@ -98,15 +98,28 @@ export default function PasajdanalStore() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isThinking]);
 
-  const speakText = (text: string) => {
+  const speakText = (
+    text: string,
+    mood: "energetic" | "calm" | "warm" = "warm"
+  ) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     if (!voiceEnabled) return;
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "tr-TR";
-    utterance.rate = 1.02;
-    utterance.pitch = 0.96;
+
+    // Müşterinin sorusuna göre dinamik ses tonu ve konuşma hızı
+    if (mood === "energetic") {
+      utterance.rate = 1.06;
+      utterance.pitch = 1.04;
+    } else if (mood === "calm") {
+      utterance.rate = 0.95;
+      utterance.pitch = 0.92;
+    } else {
+      utterance.rate = 1.01;
+      utterance.pitch = 0.98;
+    }
 
     const voices = window.speechSynthesis.getVoices();
     const trVoice = voices.find((v) =>
@@ -167,7 +180,11 @@ export default function PasajdanalStore() {
     const cleanText = textToSend.trim();
     if (!cleanText || isThinking) return;
 
-    setChatMessages((prev) => [...prev, { role: "user", text: cleanText }]);
+    const updatedHistory = [
+      ...chatMessages,
+      { role: "user" as const, text: cleanText },
+    ];
+    setChatMessages(updatedHistory);
     setChatInput("");
     setIsThinking(true);
 
@@ -175,20 +192,24 @@ export default function PasajdanalStore() {
       const res = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: cleanText }),
+        body: JSON.stringify({
+          message: cleanText,
+          history: updatedHistory.slice(-6),
+        }),
       });
       const data = await res.json();
       const reply =
         data?.reply ||
         "Size memnuniyetle yardımcı olurum. Ürün adını tekrar paylaşabilir misiniz?";
+      const mood = data?.mood || "warm";
 
       setChatMessages((prev) => [...prev, { role: "bot", text: reply }]);
-      speakText(reply);
+      speakText(reply, mood);
     } catch {
       const fallback =
         "Şu an bağlantıda kısa bir gecikme yaşanıyor. Lütfen tekrar deneyin.";
       setChatMessages((prev) => [...prev, { role: "bot", text: fallback }]);
-      speakText(fallback);
+      speakText(fallback, "calm");
     } finally {
       setIsThinking(false);
     }
@@ -527,7 +548,7 @@ export default function PasajdanalStore() {
                 <button
                   onClick={() => {
                     setIsChatOpen(true);
-                    speakText(chatMessages[0].text);
+                    speakText(chatMessages[0].text, "energetic");
                   }}
                   className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold px-6 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2"
                 >
@@ -1219,7 +1240,7 @@ export default function PasajdanalStore() {
           <button
             onClick={() => {
               setIsChatOpen(true);
-              speakText(chatMessages[0].text);
+              speakText(chatMessages[0].text, "energetic");
             }}
             className="bg-slate-950 hover:bg-[#0057FF] text-white pl-3 pr-5 py-2.5 rounded-full shadow-xl flex items-center gap-3 font-bold text-xs sm:text-sm transition-all border border-white/10 group"
           >
