@@ -673,7 +673,7 @@ export default function PasajdanalStore() {
             PASAJDANAL
           </div>
           <p className="text-xs">
-            © {new Date().getFullYear()} PASAJDANAL • Tüm Hakları Saklıdır.
+            © 2026 PASAJDANAL • Tüm Hakları Saklıdır.
           </p>
         </div>
       </footer>
