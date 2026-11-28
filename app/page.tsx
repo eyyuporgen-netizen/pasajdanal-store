@@ -23,15 +23,13 @@ const supabase = createClient(
 );
 
 interface Product {
-  id: number;
-  new_title: string;
-  generated_barcode: string;
-  sale_price: number;
+  id: string | number;
+  title: string;
+  barcode: string;
+  price: number;
   image_url: string;
-  category_name: string;
+  category: string;
   description: string;
-  stock_quantity: number;
-  is_published: boolean;
 }
 
 interface CartItem {
@@ -79,11 +77,21 @@ export default function PasajdanalStore() {
     const { data, error } = await supabase
       .from("master_products")
       .select("*")
-      .eq("is_published", true)
-      .order("id", { ascending: false });
+      .limit(500);
 
     if (!error && data) {
-      setProducts(data);
+      const normalized: Product[] = data.map((row: any, idx: number) => ({
+        id: row.id ?? row.master_sku ?? idx,
+        title: row.product_name || row.new_title || "İsimsiz Ürün",
+        barcode: row.barcode || row.generated_barcode || row.master_sku || "",
+        price: Number(row.sale_price ?? row.price ?? row.cost_price ?? 0),
+        image_url: row.image_url || row.main_image || row.image || "",
+        category: row.category || row.category_name || "Genel",
+        description: row.description || "",
+      }));
+      setProducts(normalized);
+    } else if (error) {
+      console.error("Supabase ürün çekme hatası:", error.message);
     }
     setLoading(false);
   }
@@ -91,7 +99,7 @@ export default function PasajdanalStore() {
   const categories = useMemo(() => {
     const cats = new Set<string>(["Tümü"]);
     products.forEach((p) => {
-      if (p.category_name) cats.add(p.category_name);
+      if (p.category && p.category !== "NULL") cats.add(p.category);
     });
     return Array.from(cats);
   }, [products]);
@@ -99,11 +107,11 @@ export default function PasajdanalStore() {
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
       const matchesCat =
-        selectedCategory === "Tümü" || p.category_name === selectedCategory;
+        selectedCategory === "Tümü" || p.category === selectedCategory;
       const matchesSearch =
         !searchQuery.trim() ||
-        p.new_title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.generated_barcode?.includes(searchQuery);
+        p.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        p.barcode?.toLowerCase().includes(searchQuery.toLowerCase());
       return matchesCat && matchesSearch;
     });
   }, [products, selectedCategory, searchQuery]);
@@ -123,7 +131,7 @@ export default function PasajdanalStore() {
     setIsCartOpen(true);
   };
 
-  const updateQty = (productId: number, delta: number) => {
+  const updateQty = (productId: string | number, delta: number) => {
     setCart((prev) =>
       prev
         .map((item) =>
@@ -137,7 +145,7 @@ export default function PasajdanalStore() {
 
   const cartTotal = useMemo(() => {
     return cart.reduce(
-      (sum, item) => sum + Number(item.product.sale_price || 0) * item.quantity,
+      (sum, item) => sum + Number(item.product.price || 0) * item.quantity,
       0
     );
   }, [cart]);
@@ -165,9 +173,9 @@ export default function PasajdanalStore() {
         total_amount: cartTotal,
         items: cart.map((c) => ({
           id: c.product.id,
-          title: c.product.new_title,
-          barcode: c.product.generated_barcode,
-          price: c.product.sale_price,
+          title: c.product.title,
+          barcode: c.product.barcode,
+          price: c.product.price,
           quantity: c.quantity,
         })),
       },
@@ -190,10 +198,9 @@ export default function PasajdanalStore() {
     setChatMessages((prev) => [...prev, { role: "user", text: question }]);
     setChatInput("");
 
-    // Katalogdan Akıllı Eşleştirme
     const qLower = question.toLowerCase();
     const matched = products.find((p) =>
-      p.new_title
+      p.title
         ?.toLowerCase()
         .split(" ")
         .some((word) => word.length > 3 && qLower.includes(word))
@@ -201,8 +208,8 @@ export default function PasajdanalStore() {
 
     let reply = "";
     if (matched) {
-      reply = `${matched.new_title} ürünümüz stoklarımızda mevcuttur. Güncel satış fiyatı ${Number(
-        matched.sale_price
+      reply = `${matched.title} ürünümüz stoklarımızda mevcuttur. Güncel satış fiyatı ${Number(
+        matched.price
       ).toFixed(2)} TL'dir ve aynı gün kargoya teslim edilmektedir.`;
     } else if (qLower.includes("kargo")) {
       reply =
@@ -229,7 +236,6 @@ export default function PasajdanalStore() {
       {/* Kurumsal Mavi Header */}
       <header className="sticky top-0 z-40 bg-[#0057FF] text-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
-          {/* Bitişik Büyük Harfli Kurumsal Logo */}
           <a
             href="/"
             className="text-2xl sm:text-3xl font-black tracking-tight uppercase select-none text-white"
@@ -237,7 +243,6 @@ export default function PasajdanalStore() {
             PASAJDANAL
           </a>
 
-          {/* Akıllı Arama Çubuğu */}
           <div className="flex-1 max-w-xl relative">
             <input
               type="text"
@@ -249,7 +254,6 @@ export default function PasajdanalStore() {
             <Search className="w-5 h-5 text-[#0057FF] absolute right-3.5 top-2.5" />
           </div>
 
-          {/* Sepet Butonu */}
           <button
             onClick={() => setIsCartOpen(true)}
             className="relative flex items-center gap-2 bg-white/15 hover:bg-white/25 transition px-4 py-2.5 rounded-xl font-semibold text-sm"
@@ -364,23 +368,26 @@ export default function PasajdanalStore() {
                     {product.image_url ? (
                       <img
                         src={product.image_url}
-                        alt={product.new_title}
+                        alt={product.title}
                         className="w-full h-full object-contain group-hover:scale-105 transition duration-300"
                       />
                     ) : (
-                      <div className="text-slate-300 text-xs">Görsel Hazırlanıyor</div>
+                      <div className="flex flex-col items-center text-slate-300 text-xs gap-1">
+                        <Package className="w-8 h-8" />
+                        <span>PASAJDANAL</span>
+                      </div>
                     )}
                   </div>
 
                   <div className="p-4">
                     <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-[#0057FF] bg-blue-50 px-2.5 py-0.5 rounded-md mb-2">
-                      {product.category_name || "PASAJDANAL"}
+                      {product.category || "PASAJDANAL"}
                     </span>
                     <h3
                       onClick={() => setSelectedProduct(product)}
                       className="font-bold text-slate-900 text-sm line-clamp-2 cursor-pointer hover:text-[#0057FF]"
                     >
-                      {product.new_title}
+                      {product.title}
                     </h3>
                   </div>
                 </div>
@@ -388,7 +395,7 @@ export default function PasajdanalStore() {
                 <div className="p-4 pt-0">
                   <div className="flex items-baseline justify-between mb-3">
                     <span className="text-xl font-black text-slate-950">
-                      {Number(product.sale_price || 0).toFixed(2)} ₺
+                      {Number(product.price || 0).toFixed(2)} ₺
                     </span>
                     <span className="text-xs text-emerald-600 font-semibold">
                       Stokta Var
@@ -414,7 +421,7 @@ export default function PasajdanalStore() {
           <div className="bg-white rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl">
             <div className="p-4 border-b flex justify-between items-center">
               <span className="font-bold text-sm text-[#0057FF]">
-                {selectedProduct.category_name}
+                {selectedProduct.category}
               </span>
               <button onClick={() => setSelectedProduct(null)}>
                 <X className="w-5 h-5" />
@@ -422,28 +429,32 @@ export default function PasajdanalStore() {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6">
               <div className="bg-white border rounded-2xl p-4 flex items-center justify-center">
-                <img
-                  src={selectedProduct.image_url}
-                  alt={selectedProduct.new_title}
-                  className="max-h-72 object-contain"
-                />
+                {selectedProduct.image_url ? (
+                  <img
+                    src={selectedProduct.image_url}
+                    alt={selectedProduct.title}
+                    className="max-h-72 object-contain"
+                  />
+                ) : (
+                  <Package className="w-16 h-16 text-slate-300" />
+                )}
               </div>
               <div className="flex flex-col justify-between">
                 <div>
                   <h2 className="text-xl font-black text-slate-900">
-                    {selectedProduct.new_title}
+                    {selectedProduct.title}
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    Barkod: {selectedProduct.generated_barcode}
+                    Barkod: {selectedProduct.barcode}
                   </p>
                   <p className="text-sm text-slate-600 mt-4 leading-relaxed">
                     {selectedProduct.description ||
-                      `${selectedProduct.new_title} - PASAJDANAL güvencesiyle yüksek kalite standartlarında üretilmiştir.`}
+                      `${selectedProduct.title} - PASAJDANAL güvencesiyle yüksek kalite standartlarında üretilmiştir.`}
                   </p>
                 </div>
                 <div className="mt-6">
                   <p className="text-2xl font-black text-[#0057FF] mb-3">
-                    {Number(selectedProduct.sale_price).toFixed(2)} ₺
+                    {Number(selectedProduct.price).toFixed(2)} ₺
                   </p>
                   <button
                     onClick={() => {
@@ -484,19 +495,25 @@ export default function PasajdanalStore() {
                       key={item.product.id}
                       className="flex items-center gap-3 border rounded-xl p-3"
                     >
-                      <img
-                        src={item.product.image_url}
-                        alt={item.product.new_title}
-                        className="w-16 h-16 object-contain bg-white rounded-lg border"
-                      />
+                      {item.product.image_url ? (
+                        <img
+                          src={item.product.image_url}
+                          alt={item.product.title}
+                          className="w-16 h-16 object-contain bg-white rounded-lg border"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 bg-slate-50 rounded-lg border flex items-center justify-center">
+                          <Package className="w-6 h-6 text-slate-300" />
+                        </div>
+                      )}
                       <div className="flex-1">
                         <p className="text-xs font-bold line-clamp-2">
-                          {item.product.new_title}
+                          {item.product.title}
                         </p>
                         <p className="text-sm font-black text-[#0057FF] mt-1">
-                          {(
-                            Number(item.product.sale_price) * item.quantity
-                          ).toFixed(2)}{" "}
+                          {(Number(item.product.price) * item.quantity).toFixed(
+                            2
+                          )}{" "}
                           ₺
                         </p>
                       </div>
