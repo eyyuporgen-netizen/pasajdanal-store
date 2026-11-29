@@ -8,10 +8,11 @@ const supabase = createClient(
 
 export async function POST(req: Request) {
   try {
-    const { message, history, activeProduct } = await req.json();
+    const { message, history, activeProduct, imageBase64, imageMimeType } =
+      await req.json();
     const question = (message || "").trim();
 
-    if (!question) {
+    if (!question && !imageBase64) {
       return NextResponse.json({
         reply: "Merhaba! Hoş geldiniz, nasıl yardımcı olabilirim?",
         mood: "warm",
@@ -51,7 +52,9 @@ export async function POST(req: Request) {
     // 2. Katalogdan Aktif Ürünleri Çek
     const { data: products } = await supabase
       .from("master_products")
-      .select("id, master_sku, barcode, product_name, sale_price, category, image_url, description")
+      .select(
+        "id, master_sku, barcode, product_name, sale_price, category, image_url, description"
+      )
       .not("image_url", "is", null)
       .neq("image_url", "")
       .limit(250);
@@ -81,7 +84,9 @@ export async function POST(req: Request) {
     const matchedProducts = activeProducts.filter((p) => {
       const title = p.title.toLowerCase();
       const cat = p.category.toLowerCase();
-      return keywords.some((kw: string) => title.includes(kw) || cat.includes(kw));
+      return keywords.some(
+        (kw: string) => title.includes(kw) || cat.includes(kw)
+      );
     });
 
     const recentHistory = Array.isArray(history)
@@ -96,15 +101,20 @@ export async function POST(req: Request) {
 
     const geminiKey = process.env.GEMINI_API_KEY;
     if (geminiKey) {
-      const catalogList = (matchedProducts.length > 0
-        ? matchedProducts.slice(0, 8)
-        : activeProducts.slice(0, 14)
+      const catalogList = (
+        imageBase64
+          ? activeProducts.slice(0, 40)
+          : matchedProducts.length > 0
+          ? matchedProducts.slice(0, 10)
+          : activeProducts.slice(0, 20)
       )
         .map(
           (p) =>
             `- ID:${p.id} | Ürün: ${p.title} | Kategori: ${p.category} | Fiyat: ${p.price.toFixed(
               2
-            )} TL | Açıklama: ${p.description || "Google aramasından teknik özelliklerini tamamla"}`
+            )} TL | Açıklama: ${
+              p.description || "Google aramasından teknik özelliklerini tamamla"
+            }`
         )
         .join("\n");
 
@@ -114,25 +124,27 @@ export async function POST(req: Request) {
 
       const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza müdürü/danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
 
-EYLEM (SEPET, SİPARİŞ VE CANLI PAZARLIK) YETKİLERİN:
+EYLEM (SEPET, SİPARİŞ, PAZARLIK VE GÖRSEL EŞLEŞTİRME) YETKİLERİN:
 Müşterinin isteğine göre konuşmanın yanında "action" alanını döndürerek mağazayı yönetebilirsin:
-1. SEPETE EKLEME: Müşteri "sepete ekle", "bunu alayım", "sepete at" derse uygun ürünün ID'sini bul:
+1. GÖRSEL VEYA İHTİYAÇ TARİFİNDEN ÜRÜN EŞLEŞTİRME: Müşteri bir fotoğraf gönderdiyse veya "bana ... tarzı ürün bul", "hediye öner", "cildim için şunu arıyorum" gibi bir tarif verdiyse katalogdaki en uygun 1 ile 4 ürünün ID'sini bul ve vitrinde filtrele:
+   "action": {"type": "FILTER_PRODUCTS", "productIds": ["urun_id_1", "urun_id_2"], "label": "Sizin İçin Seçtiklerim"}
+2. SEPETE EKLEME: Müşteri "sepete ekle", "bunu alayım", "sepete at" derse uygun ürünün ID'sini bul:
    "action": {"type": "ADD_TO_CART", "productIds": ["urun_id_1"]}
-2. SEPETİ AÇMA: Müşteri "sepetimi aç", "sepetimde ne var" derse:
+3. SEPETİ AÇMA: Müşteri "sepetimi aç", "sepetimde ne var" derse:
    "action": {"type": "OPEN_CART"}
-3. ÖDEME EKRANI: Müşteri "siparişi tamamla", "ödeme ekranını aç" derse:
+4. ÖDEME EKRANI: Müşteri "siparişi tamamla", "ödeme ekranını aç" derse:
    "action": {"type": "OPEN_CHECKOUT"}
-4. CANLI PAZARLIK & ÖZEL İNDİRİM: Müşteri "indirim yap", "ikramın olur mu", "pazarlık", "fiyatta bir şey yap", "kupon kodu var mı" derse:
-   Müşteriyi kırmayan ama marka değerini de koruyan gerçek bir esnaf/mağaza müdürü gibi davran ve anında %7 özel indirim tanımla:
+5. CANLI PAZARLIK & ÖZEL İNDİRİM: Müşteri "indirim yap", "ikramın olur mu", "pazarlık", "kupon kodu var mı" derse:
    "action": {"type": "APPLY_DISCOUNT", "code": "KADIR7", "percent": 7}
-5. Normal sohbet ve bilgi sorularında:
+6. Normal sohbet ve bilgi sorularında:
    "action": null
 
 DİĞER KURALLAR:
-1. Hal hatır ("nasılsın", "iyi misin", "selam") gibi gündelik sorulara içtenlikle karşılık ver, bunaltmadan ihtiyacına bağla.
-2. Katalogdaki ürün açıklaması eksik olsa bile Google Search aracını kullanarak ürünün gerçek teknik özelliklerini ve kullanım alanlarını araştırıp müşteriye güvenle anlat.
-3. Cevapların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
-4. Ses tonu ("mood"): "energetic" (selamlaşma, indirim teklifi, öneri, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
+1. Müşteri fotoğraf gönderdiyse önce fotoğraftaki ürünü/ihtiyacı kısaca tanıdığını belli et, ardından mağaza kataloğumuzdaki en yakın eşleşmeleri öner ve vitrine getirdiğini söyle.
+2. Hal hatır ("nasılsın", "iyi misin", "selam") gibi gündelik sorulara içtenlikle karşılık ver.
+3. Katalogdaki ürün açıklaması eksik olsa bile Google Search aracını kullanarak ürünün gerçek teknik özelliklerini araştırıp müşteriye güvenle anlat.
+4. Cevapların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
+5. Ses tonu ("mood"): "energetic" (selamlaşma, görsel eşleşme, indirim teklifi, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
 
 ${viewingInfo}
 
@@ -142,10 +154,22 @@ ${catalogList || "Yeni sezon ürünler vitrine yükleniyor."}
 SON KONUŞMA GEÇMİŞİ:
 ${recentHistory}
 
-MÜŞTERİNİN YENİ MESAJI: "${question}"
+MÜŞTERİNİN YENİ MESAJI: "${
+        question || "Bu görseldeki ürüne benzer mağazanızda neler var?"
+      }"
 
 Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçbir metin ekleme):
 {"reply": "Kadir'in cevabı", "mood": "energetic", "action": null}`;
+
+      const parts: any[] = [{ text: prompt }];
+      if (imageBase64) {
+        parts.push({
+          inline_data: {
+            mime_type: imageMimeType || "image/jpeg",
+            data: imageBase64,
+          },
+        });
+      }
 
       const aiRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
@@ -153,7 +177,7 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
+            contents: [{ parts }],
             tools: [{ google_search: {} }],
           }),
         }
@@ -185,7 +209,11 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
           }
         } catch {
           if (rawText) {
-            return NextResponse.json({ reply: rawText, mood: "warm", action: null });
+            return NextResponse.json({
+              reply: rawText,
+              mood: "warm",
+              action: null,
+            });
           }
         }
       }
@@ -196,8 +224,7 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       qLower.includes("indirim") ||
       qLower.includes("pazarlık") ||
       qLower.includes("ikram") ||
-      qLower.includes("kupon") ||
-      qLower.includes("pahalı")
+      qLower.includes("kupon")
     ) {
       return NextResponse.json({
         reply:
@@ -224,51 +251,27 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       }
     }
 
-    if (qLower.includes("sepeti aç") || qLower.includes("sepetim")) {
-      return NextResponse.json({
-        reply: "Sepetinizi hemen açıyorum, ürünleri ve toplam tutarı kontrol edebilirsiniz.",
-        mood: "warm",
-        action: { type: "OPEN_CART" },
-      });
-    }
-
-    if (qLower.includes("siparişi tamamla") || qLower.includes("ödeme ekranı")) {
-      return NextResponse.json({
-        reply: "Teslimat ve ödeme ekranını açıyorum, bilgilerinizi girip siparişinizi saniyeler içinde onaylayabilirsiniz.",
-        mood: "energetic",
-        action: { type: "OPEN_CHECKOUT" },
-      });
-    }
-
-    if (
-      qLower.includes("nasılsın") ||
-      qLower.includes("naber") ||
-      qLower.includes("iyi misin") ||
-      qLower.includes("merhaba") ||
-      qLower.includes("selam")
-    ) {
-      return NextResponse.json({
-        reply:
-          "Çok teşekkür ederim, gayet iyiyim! Sizin gününüz nasıl geçiyor? Bugün incelemek istediğiniz bir ürün varsa özellikleriyle anlatabilir, hatta size özel bir ikramda bulunabilirim.",
-        mood: "energetic",
-        action: null,
-      });
-    }
-
     if (matchedProducts.length > 0) {
+      const ids = matchedProducts.slice(0, 4).map((p) => p.id);
       const first = matchedProducts[0];
       return NextResponse.json({
-        reply: `${first.title} şu an stoklarımızda hazır ve ${first.price.toFixed(
+        reply: `Aradığınız tarife uygun ${ids.length} ürünü vitrinde sizin için sıraladım. Özellikle ${
+          first.title
+        } ürünümüz ${first.price.toFixed(
           2
-        )} TL fiyatıyla aynı gün kargoya veriliyor. İsterseniz "sepete ekle" demeniz yeterli, hemen sizin için ekleyeyim.`,
+        )} TL fiyatıyla öne çıkıyor, isterseniz hemen sepetinize ekleyebilirim.`,
         mood: "energetic",
-        action: null,
+        action: {
+          type: "FILTER_PRODUCTS",
+          productIds: ids,
+          label: "Sizin İçin Eşleşen Ürünler",
+        },
       });
     }
 
     return NextResponse.json({
       reply:
-        "Memnuniyetle yardımcı olurum! İlgilendiğiniz ürünün adını söylerseniz özelliklerini anlatabilir, isterseniz doğrudan sepetinize ekleyebilirim.",
+        "Memnuniyetle yardımcı olurum! Aradığınız ürünün fotoğrafını yükleyebilir veya ihtiyacınızı tarif ederseniz katalogdan en uygun seçenekleri hemen önünüze getirebilirim.",
       mood: "warm",
       action: null,
     });
