@@ -31,6 +31,8 @@ import {
   Check,
   Activity,
   RefreshCw,
+  Box,
+  Smartphone,
 } from "lucide-react";
 
 const supabase = createClient(
@@ -74,6 +76,11 @@ export default function PasajdanalStore() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+
+  // HOLOGRAM PROJEKSİYON MODU STATE
+  const [isHologramMode, setIsHologramMode] = useState(false);
+  const [hologramPyramidMode, setHologramPyramidMode] = useState(false);
+  const [holoTilt, setHoloTilt] = useState({ x: 0, y: 0 });
 
   // ABONELİK SİSTEMİ STATE ("Abone Ol & %12 Kazan")
   const [purchaseMode, setPurchaseMode] = useState<"once" | "subscribe">("once");
@@ -125,7 +132,7 @@ export default function PasajdanalStore() {
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Düzenli kullandığınız ürünleri aylık aboneliğe alarak her gönderimde yüzde 12 indirim ve ücretsiz kargo kazanabilir, fotoğraf yükleyerek ürün arayabilir veya sesli sipariş verebilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Ürünleri 3D Hologram projeksiyonuyla inceleyebilir, düzenli kullandığınız ürünleri aylık aboneliğe alarak yüzde 12 indirim kazanabilir veya sesli sipariş verebilirsiniz.",
     },
   ]);
 
@@ -143,11 +150,13 @@ export default function PasajdanalStore() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isThinking]);
 
-  // Ürün modalı açıldığında varsayılan seçimi sıfırla
   useEffect(() => {
     if (selectedProduct) {
       setPurchaseMode("once");
       setSubIntervalDays(30);
+      setIsHologramMode(false);
+      setHologramPyramidMode(false);
+      setHoloTilt({ x: 0, y: 0 });
     }
   }, [selectedProduct]);
 
@@ -710,7 +719,6 @@ export default function PasajdanalStore() {
     [cart]
   );
 
-  // Sepet Hesaplaması: Abonelik ürünlerinde sabit %12 indirim uygulanır
   const cartSubtotal = useMemo(() => {
     return cart.reduce((sum, item) => {
       const unitPrice = item.isSubscription
@@ -748,6 +756,14 @@ export default function PasajdanalStore() {
     return "Ayda Bir";
   };
 
+  // Hologram 3D Hareket Hesaplayıcı
+  const handleHologramMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width - 0.5) * 32;
+    const y = ((e.clientY - rect.top) / rect.height - 0.5) * -32;
+    setHoloTilt({ x, y });
+  };
+
   async function handleOrderSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!customerName || !customerPhone || !city || !address || cart.length === 0)
@@ -756,7 +772,6 @@ export default function PasajdanalStore() {
     setSubmittingOrder(true);
     const orderNumber = `PSJ-${Date.now().toString().slice(-6)}`;
 
-    // 1. Standart / İlk Gönderim Siparişini Kaydet
     const { error } = await supabase.from("store_orders").insert([
       {
         order_number: orderNumber,
@@ -780,7 +795,6 @@ export default function PasajdanalStore() {
       },
     ]);
 
-    // 2. Abonelik Seçilen Ürünler Varsa store_subscriptions Tablosuna İşle
     const subItems = cart.filter((c) => c.isSubscription);
     let createdSubCode: string | null = null;
 
@@ -1013,14 +1027,14 @@ export default function PasajdanalStore() {
             <div className="relative z-10 max-w-2xl">
               <div className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-md border border-white/15 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide uppercase mb-5">
                 <Sparkles className="w-3.5 h-3.5 text-blue-300" />
-                <span>Düzenli Gönderim & Akıllı Mağaza Deneyimi</span>
+                <span>3D Hologram İnceleme & Akıllı Abonelik Sistemi</span>
               </div>
               <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1]">
                 Seçkin Ürünler, Aracısız Doğrudan{" "}
                 <span className="text-blue-300">PASAJDANAL</span> Güvencesiyle.
               </h1>
               <p className="text-slate-300 text-sm sm:text-base mt-4 leading-relaxed max-w-xl">
-                Düzenli kullandığınız ürünlerde aylık otomatik gönderim aboneliğini seçin, her teslimatta %12 indirim ve ücretsiz kargo ayrıcalığından yararlanın.
+                Ürünleri 3D Hologram sahnesinde detaylıca inceleyin; düzenli kullandığınız ürünlerde aylık otomatik gönderim aboneliğiyle her teslimatta %12 indirim kazanın.
               </p>
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <a
@@ -1072,14 +1086,14 @@ export default function PasajdanalStore() {
 
           <div className="bg-white border border-slate-200/70 rounded-2xl p-4 flex items-center gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#0057FF] flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
+              <Box className="w-5 h-5" />
             </div>
             <div>
               <p className="text-xs sm:text-sm font-bold text-slate-900">
-                %100 Orijinal Ürün
+                3D Hologram Görünüm
               </p>
               <p className="text-[11px] text-slate-500">
-                Resmi faturalı & garantili
+                İnteraktif ürün projeksiyonu
               </p>
             </div>
           </div>
@@ -1093,7 +1107,7 @@ export default function PasajdanalStore() {
                 Kolay İade & İptal
               </p>
               <p className="text-[11px] text-slate-500">
-                Aboneliği istediğin an durdur
+                14 gün koşulsuz değişim
               </p>
             </div>
           </div>
@@ -1260,11 +1274,15 @@ export default function PasajdanalStore() {
                     />
 
                     <button
-                      onClick={() => setSelectedProduct(product)}
-                      title="İncele & Abonelik Seçenekleri"
-                      className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 backdrop-blur-xs border border-slate-200 text-slate-700 hover:bg-[#0057FF] hover:text-white hover:border-[#0057FF] flex items-center justify-center opacity-0 group-hover:opacity-100 transition shadow-xs"
+                      onClick={() => {
+                        setSelectedProduct(product);
+                        setTimeout(() => setIsHologramMode(true), 20);
+                      }}
+                      title="3D Hologram Modunda Aç"
+                      className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/90 text-cyan-300 hover:bg-[#0057FF] hover:text-white text-[10px] font-bold flex items-center gap-1 opacity-90 group-hover:opacity-100 transition shadow-xs"
                     >
-                      <Eye className="w-4 h-4" />
+                      <Box className="w-3 h-3" />
+                      <span>3D Holo</span>
                     </button>
 
                     <span className="absolute bottom-3 left-3 bg-blue-50 text-[#0057FF] border border-blue-200/80 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
@@ -1470,20 +1488,38 @@ export default function PasajdanalStore() {
         </div>
       )}
 
-      {/* Ürün Detay & Abonelik Seçim Penceresi */}
+      {/* Ürün Detay, 3D Hologram & Abonelik Seçim Penceresi */}
       {selectedProduct && (
         <div
           onClick={() => setSelectedProduct(null)}
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
           >
             <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#0057FF] bg-blue-50 px-3 py-1 rounded-full">
-                {selectedProduct.category}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#0057FF] bg-blue-50 px-3 py-1 rounded-full">
+                  {selectedProduct.category}
+                </span>
+                <button
+                  onClick={() => {
+                    setIsHologramMode(!isHologramMode);
+                    setHologramPyramidMode(false);
+                  }}
+                  className={`text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1.5 transition ${
+                    isHologramMode
+                      ? "bg-slate-950 text-cyan-300 shadow-sm"
+                      : "bg-slate-100 hover:bg-slate-200 text-slate-800"
+                  }`}
+                >
+                  <Box className="w-3.5 h-3.5" />
+                  <span>
+                    {isHologramMode ? "Stüdyo Görünümü" : "3D Hologram Modu"}
+                  </span>
+                </button>
+              </div>
               <button
                 onClick={() => setSelectedProduct(null)}
                 className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500"
@@ -1491,14 +1527,133 @@ export default function PasajdanalStore() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6 sm:p-8">
-              <div className="bg-white border border-slate-100 rounded-2xl p-6 flex items-center justify-center aspect-square">
-                <img
-                  src={selectedProduct.image_url}
-                  alt={selectedProduct.title}
-                  className="max-h-72 w-full object-contain"
-                />
-              </div>
+              {/* Görsel / 3D Hologram Sahnesi */}
+              {isHologramMode ? (
+                <div
+                  onMouseMove={handleHologramMove}
+                  onMouseLeave={() => setHoloTilt({ x: 0, y: 0 })}
+                  className="relative rounded-2xl overflow-hidden aspect-square bg-gradient-to-b from-[#020817] via-[#061838] to-[#020817] border border-cyan-500/40 flex flex-col items-center justify-center p-5 select-none shadow-inner"
+                  style={{ perspective: "900px" }}
+                >
+                  {/* Üst Hologram Kontrol Çubuğu */}
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between z-20">
+                    <span className="text-[10px] font-black tracking-widest uppercase text-cyan-300 bg-cyan-950/80 border border-cyan-400/30 px-2.5 py-1 rounded-full flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+                      HOLO-PROJEKSİYON
+                    </span>
+                    <button
+                      onClick={() =>
+                        setHologramPyramidMode(!hologramPyramidMode)
+                      }
+                      title="Telefon üzerine şeffaf piramit koyarak gerçek optik hologram izleyin"
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-full border flex items-center gap-1 transition ${
+                        hologramPyramidMode
+                          ? "bg-cyan-400 text-slate-950 border-cyan-300"
+                          : "bg-slate-900/80 text-cyan-200 border-cyan-500/30 hover:bg-cyan-950"
+                      }`}
+                    >
+                      <Smartphone className="w-3 h-3" />
+                      <span>
+                        {hologramPyramidMode ? "Tekil 3D" : "4 Yönlü Piramit"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Arka Plan Lazer Izgara */}
+                  <div
+                    className="absolute inset-0 opacity-20 pointer-events-none"
+                    style={{
+                      backgroundImage:
+                        "linear-gradient(to right, rgba(34,211,238,0.25) 1px, transparent 1px), linear-gradient(to bottom, rgba(34,211,238,0.25) 1px, transparent 1px)",
+                      backgroundSize: "24px 24px",
+                    }}
+                  />
+
+                  {hologramPyramidMode ? (
+                    /* 4 Yönlü Gerçek Pepper's Ghost Optik Piramit Modu */
+                    <div className="relative w-full h-full flex items-center justify-center">
+                      <div className="w-3 h-3 rounded-full bg-cyan-400/80 shadow-[0_0_15px_#22d3ee]" />
+                      {/* Üst */}
+                      <img
+                        src={selectedProduct.image_url}
+                        alt="Hologram Üst"
+                        className="w-20 h-20 object-contain absolute top-8 drop-shadow-[0_0_14px_rgba(34,211,238,0.85)] brightness-110"
+                      />
+                      {/* Alt (180 derece) */}
+                      <img
+                        src={selectedProduct.image_url}
+                        alt="Hologram Alt"
+                        className="w-20 h-20 object-contain absolute bottom-8 rotate-180 drop-shadow-[0_0_14px_rgba(34,211,238,0.85)] brightness-110"
+                      />
+                      {/* Sol (-90 derece) */}
+                      <img
+                        src={selectedProduct.image_url}
+                        alt="Hologram Sol"
+                        className="w-20 h-20 object-contain absolute left-6 -rotate-90 drop-shadow-[0_0_14px_rgba(34,211,238,0.85)] brightness-110"
+                      />
+                      {/* Sağ (+90 derece) */}
+                      <img
+                        src={selectedProduct.image_url}
+                        alt="Hologram Sağ"
+                        className="w-20 h-20 object-contain absolute right-6 rotate-90 drop-shadow-[0_0_14px_rgba(34,211,238,0.85)] brightness-110"
+                      />
+                    </div>
+                  ) : (
+                    /* 3D Süzülen İnteraktif Hologram Sahnesi */
+                    <>
+                      <div
+                        className="relative z-10 transition-transform duration-150 ease-out flex items-center justify-center"
+                        style={{
+                          transform: `rotateX(${holoTilt.y}deg) rotateY(${holoTilt.x}deg) translateZ(20px)`,
+                        }}
+                      >
+                        <img
+                          src={selectedProduct.image_url}
+                          alt={selectedProduct.title}
+                          className="max-h-56 w-auto object-contain rounded-xl drop-shadow-[0_0_25px_rgba(34,211,238,0.75)] brightness-110 contrast-110 animate-pulse"
+                          style={{ animationDuration: "3.5s" }}
+                        />
+                        {/* Holografik Tarama Çizgileri Katmanı */}
+                        <div
+                          className="absolute inset-0 pointer-events-none rounded-xl opacity-45"
+                          style={{
+                            backgroundImage:
+                              "repeating-linear-gradient(0deg, rgba(34,211,238,0.35) 0px, rgba(34,211,238,0.35) 1px, transparent 1px, transparent 4px)",
+                          }}
+                        />
+                      </div>
+
+                      {/* Alt Lazer Projeksiyon Tabanı & Işık Hüzmesi */}
+                      <div className="absolute bottom-6 flex flex-col items-center pointer-events-none">
+                        <div className="w-40 h-10 bg-gradient-to-t from-cyan-400/35 to-transparent blur-md rounded-full" />
+                        <div className="w-44 h-4 rounded-[100%] border-2 border-cyan-400/80 shadow-[0_0_24px_#22d3ee] bg-cyan-500/20" />
+                        <span className="text-[10px] text-cyan-300/80 mt-2 tracking-wider">
+                          3D döndürmek için imleci hareket ettirin
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="relative bg-white border border-slate-100 rounded-2xl p-6 flex items-center justify-center aspect-square group">
+                  <img
+                    src={selectedProduct.image_url}
+                    alt={selectedProduct.title}
+                    className="max-h-72 w-full object-contain"
+                  />
+                  <button
+                    onClick={() => setIsHologramMode(true)}
+                    className="absolute bottom-3 right-3 bg-slate-950/90 hover:bg-[#0057FF] text-cyan-300 hover:text-white text-[11px] font-bold px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-md transition"
+                  >
+                    <Box className="w-3.5 h-3.5" />
+                    <span>Hologram Olarak Gör</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Ürün Bilgileri & Abonelik Seçimi */}
               <div className="flex flex-col justify-between">
                 <div>
                   <h2 className="text-xl sm:text-2xl font-black text-slate-950 leading-snug">
@@ -2183,7 +2338,7 @@ export default function PasajdanalStore() {
                 <span>PASAJDANAL</span>
               </div>
               <p className="text-xs text-slate-400 mt-3 leading-relaxed max-w-sm">
-                Doğrudan mağazadan güvenli alışveriş deneyimi. Düzenli gönderim abonelikleri, hızlı kargo ağımız ve müşteri odaklı hizmet anlayışımızla yanınızdayız.
+                Doğrudan mağazadan güvenli alışveriş deneyimi. 3D Hologram ürün inceleme, düzenli gönderim abonelikleri ve müşteri odaklı hizmet anlayışımızla yanınızdayız.
               </p>
             </div>
 
@@ -2214,8 +2369,8 @@ export default function PasajdanalStore() {
                 Müşteri Hizmetleri
               </h4>
               <ul className="space-y-2 text-xs">
+                <li>3D Hologram & Piramit Ürün İnceleme</li>
                 <li>Abone Ol & Düzenli Gönderim (%12 İndirim)</li>
-                <li>Aynı Gün Kargo & Teslimat</li>
                 <li>14 Gün Koşulsuz İade Garantisi</li>
                 <li>7/24 Sesli & Görüntülü Müşteri Danışmanı</li>
               </ul>
