@@ -222,7 +222,11 @@ export default function AdminDashboard() {
     nextStatus: OrderStatus
   ) {
     setUpdatingOrderId(order.id);
-    const trackingCode = (trackingDrafts[order.id] ?? order.tracking_code ?? "").trim();
+    const trackingCode = (
+      trackingDrafts[order.id] ??
+      order.tracking_code ??
+      ""
+    ).trim();
 
     const updatePayload: Record<string, any> = {
       status: nextStatus,
@@ -293,7 +297,6 @@ export default function AdminDashboard() {
 
     const results: BulkParsedItem[] = [];
     for (const line of lines) {
-      // Başlık satırını atla
       const lower = line.toLowerCase();
       if (
         lower.startsWith("barkod") &&
@@ -454,11 +457,11 @@ export default function AdminDashboard() {
     if (!formTitle.trim()) return;
 
     setSaving(true);
-    const numericPrice = Number(formPrice) || 0;
-    const numericCompare = Number(formComparePrice) || null;
+    const numericPrice = Number(String(formPrice).replace(",", ".")) || 0;
     const numericStock = Number(formStock) || 0;
     const cleanBarcode = formBarcode.trim();
 
+    // master_products tablosunda kesin bulunan standart alanlar
     const payload: Record<string, any> = {
       title: formTitle.trim(),
       product_name: formTitle.trim(),
@@ -466,7 +469,6 @@ export default function AdminDashboard() {
       category: formCategory.trim() || "Öne Çıkanlar",
       price: numericPrice,
       sale_price: numericPrice,
-      compare_at_price: numericCompare,
       stock: numericStock,
       stock_quantity: numericStock,
       image_url: formImageUrl.trim(),
