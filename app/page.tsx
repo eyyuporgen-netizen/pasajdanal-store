@@ -25,9 +25,10 @@ import {
   MicOff,
   Volume2,
   VolumeX,
-  Video,
   Tag,
   Camera,
+  Gift,
+  Check,
 } from "lucide-react";
 
 const supabase = createClient(
@@ -63,6 +64,10 @@ export default function PasajdanalStore() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
+  // 4. ÖZELLİK: Akıllı Paket Oluşturucu ("Kendi Setini Yap & Kazan")
+  const [isBundleOpen, setIsBundleOpen] = useState(false);
+  const [bundleSelection, setBundleSelection] = useState<Product[]>([]);
+
   // Kadir'in Görsel & İhtiyaç Eşleştirici Vitrin Filtresi
   const [aiMatchedIds, setAiMatchedIds] = useState<string[] | null>(null);
   const [aiMatchLabel, setAiMatchLabel] = useState<string>(
@@ -70,7 +75,7 @@ export default function PasajdanalStore() {
   );
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Kadir'in Fırsat Masası (Dinamik Pazarlık & İndirim State)
+  // Kadir'in Fırsat Masası & Set İndirimi State
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [discountCode, setDiscountCode] = useState<string | null>(null);
   const offeredProductsRef = useRef<Set<string | number>>(new Set());
@@ -100,7 +105,7 @@ export default function PasajdanalStore() {
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Aradığınız ürünün fotoğrafını yükleyebilir, sesli konuşabilir veya istediğiniz ürünü doğrudan sepetinize ekletebilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Aradığınız ürünün fotoğrafını yükleyebilir, kendi ürün setinizi oluşturup yüzde 15'e varan indirim kazanabilir veya sesli konuşarak sipariş verebilirsiniz.",
     },
   ]);
 
@@ -292,8 +297,10 @@ export default function PasajdanalStore() {
     } else if (action.type === "APPLY_DISCOUNT") {
       const pct = Number(action.percent || 7);
       const code = action.code || "KADIR7";
-      setDiscountPercent(pct);
-      setDiscountCode(code);
+      if (pct > discountPercent) {
+        setDiscountPercent(pct);
+        setDiscountCode(code);
+      }
       if (cart.length > 0) {
         setIsCartOpen(true);
       }
@@ -491,6 +498,63 @@ export default function PasajdanalStore() {
     setIsCartOpen(true);
   };
 
+  // Akıllı Paket Oluşturucu Yardımcıları
+  const toggleBundleItem = (product: Product) => {
+    setBundleSelection((prev) => {
+      const exists = prev.some((p) => p.id === product.id);
+      if (exists) {
+        return prev.filter((p) => p.id !== product.id);
+      }
+      if (prev.length >= 3) {
+        return [...prev.slice(1), product];
+      }
+      return [...prev, product];
+    });
+  };
+
+  const bundleDiscountPct =
+    bundleSelection.length >= 3 ? 15 : bundleSelection.length === 2 ? 10 : 0;
+
+  const bundleRawTotal = useMemo(
+    () => bundleSelection.reduce((sum, p) => sum + p.price, 0),
+    [bundleSelection]
+  );
+
+  const bundleFinalTotal = useMemo(
+    () => bundleRawTotal * (1 - bundleDiscountPct / 100),
+    [bundleRawTotal, bundleDiscountPct]
+  );
+
+  const applyBundleToCart = () => {
+    if (bundleSelection.length < 2) return;
+
+    setCart((prev) => {
+      let next = [...prev];
+      bundleSelection.forEach((prod) => {
+        const idx = next.findIndex((i) => i.product.id === prod.id);
+        if (idx > -1) {
+          next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+        } else {
+          next.push({ product: prod, quantity: 1 });
+        }
+      });
+      return next;
+    });
+
+    if (bundleDiscountPct > discountPercent) {
+      setDiscountPercent(bundleDiscountPct);
+      setDiscountCode(`SET${bundleDiscountPct}`);
+    }
+
+    const msg = `Harika seçim! ${bundleSelection.length} üründen oluşan özel setinizi sepete ekledim ve yüzde ${bundleDiscountPct} Set İndiriminizi aktif ettim.`;
+    setChatMessages((prev) => [...prev, { role: "bot", text: msg }]);
+    speakText(msg, "energetic");
+
+    setBundleSelection([]);
+    setIsBundleOpen(false);
+    setIsCartOpen(true);
+  };
+
   const updateQty = (productId: string | number, delta: number) => {
     setCart((prev) =>
       prev
@@ -596,13 +660,13 @@ export default function PasajdanalStore() {
         </div>
       </div>
 
-      {/* Kadir'in Aktif Özel İndirim Bandı */}
+      {/* Aktif İndirim / Set Fırsatı Bandı */}
       {discountPercent > 0 && discountCode && (
         <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs py-2 px-4 shadow-xs">
           <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 font-bold">
             <Tag className="w-3.5 h-3.5" />
             <span>
-              Kadir&apos;in Fırsat Masası Aktif: Sepetinizde %{discountPercent} Özel İndirim ({discountCode}) Uygulanıyor!
+              Özel Fırsat Aktif: Sepetinizde %{discountPercent} İndirim ({discountCode}) Uygulanıyor!
             </span>
           </div>
         </div>
@@ -749,7 +813,7 @@ export default function PasajdanalStore() {
                 <span className="text-blue-300">PASAJDANAL</span> Güvencesiyle.
               </h1>
               <p className="text-slate-300 text-sm sm:text-base mt-4 leading-relaxed max-w-xl">
-                Yüksek kalite standartlarında seçilmiş ürünleri üretici ve ana dağıtıcı avantajıyla keşfedin. Fotoğraf yükleyerek aradığınız ürünü saniyeler içinde bulun.
+                Yüksek kalite standartlarında seçilmiş ürünleri üretici ve ana dağıtıcı avantajıyla keşfedin. Kendi setinizi oluşturun, %15&apos;e varan anında indirim kazanın.
               </p>
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <a
@@ -760,11 +824,18 @@ export default function PasajdanalStore() {
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <button
+                  onClick={() => setIsBundleOpen(true)}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold px-6 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2 shadow-md"
+                >
+                  <Gift className="w-4 h-4" />
+                  <span>Kendi Setini Yap & Kazan</span>
+                </button>
+                <button
                   onClick={() => imageInputRef.current?.click()}
-                  className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold px-6 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2"
+                  className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold px-5 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2"
                 >
                   <Camera className="w-4 h-4 text-blue-300" />
-                  <span>Fotoğrafla Ürün Bul</span>
+                  <span>Fotoğrafla Bul</span>
                 </button>
               </div>
             </div>
@@ -835,6 +906,39 @@ export default function PasajdanalStore() {
           </div>
         </div>
       </section>
+
+      {/* Akıllı Paket Oluşturucu Tanıtım Bandı */}
+      {products.length >= 2 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+          <div className="bg-gradient-to-r from-slate-900 via-[#082254] to-slate-900 text-white rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md border border-blue-900/40">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                <Gift className="w-6 h-6 text-emerald-300" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-500 text-slate-950 px-2 py-0.5 rounded-full">
+                    SET AVANTAJI
+                  </span>
+                  <span className="text-xs text-blue-200 font-semibold">
+                    2 Ürüne %10 • 3 Ürüne %15 İndirim
+                  </span>
+                </div>
+                <h3 className="text-base sm:text-lg font-black mt-1">
+                  Akıllı Paket Oluşturucu: Kendi Setini Seç, Anında Kazan
+                </h3>
+              </div>
+            </div>
+            <button
+              onClick={() => setIsBundleOpen(true)}
+              className="bg-white hover:bg-emerald-50 text-slate-950 font-extrabold px-5 py-2.5 rounded-full text-xs sm:text-sm transition shrink-0 flex items-center gap-2 shadow-sm"
+            >
+              <span>Setimi Oluştur</span>
+              <ArrowRight className="w-4 h-4 text-[#0057FF]" />
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Vitrin Başlığı ve Sıralama Çubuğu */}
       <section
@@ -1006,6 +1110,147 @@ export default function PasajdanalStore() {
         )}
       </main>
 
+      {/* Akıllı Paket Oluşturucu Modalı ("Kendi Setini Yap & Kazan") */}
+      {isBundleOpen && (
+        <div
+          onClick={() => setIsBundleOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="px-6 py-4 bg-slate-950 text-white flex justify-between items-center">
+              <div className="flex items-center gap-2.5">
+                <Gift className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <h2 className="text-base sm:text-lg font-black">
+                    Akıllı Paket Oluşturucu • Kendi Setini Yap & Kazan
+                  </h2>
+                  <p className="text-[11px] text-slate-300">
+                    2 ürün seçin %10 indirim, 3 ürün seçin %15 süper set indirimi kazanın!
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsBundleOpen(false)}
+                className="p-1.5 rounded-full hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Seçilen Set Önizleme Çubuğu */}
+            <div className="bg-blue-50/70 border-b border-blue-100 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                {[0, 1, 2].map((slotIdx) => {
+                  const item = bundleSelection[slotIdx];
+                  return (
+                    <div
+                      key={slotIdx}
+                      className={`w-16 h-16 rounded-2xl border-2 flex items-center justify-center relative bg-white ${
+                        item
+                          ? "border-[#0057FF]"
+                          : "border-dashed border-slate-300 text-slate-400"
+                      }`}
+                    >
+                      {item ? (
+                        <>
+                          <img
+                            src={item.image_url}
+                            alt={item.title}
+                            className="w-12 h-12 object-contain"
+                          />
+                          <button
+                            onClick={() => toggleBundleItem(item)}
+                            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-[10px] font-bold">
+                          {slotIdx + 1}. Ürün
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="text-center sm:text-right">
+                {bundleSelection.length < 2 ? (
+                  <p className="text-xs font-bold text-slate-600">
+                    İndirim kazanmak için en az 2 ürün seçin ({bundleSelection.length}/3)
+                  </p>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-center sm:justify-end gap-2">
+                      <span className="text-xs line-through text-slate-400">
+                        {bundleRawTotal.toFixed(2)} ₺
+                      </span>
+                      <span className="text-xl font-black text-emerald-600">
+                        {bundleFinalTotal.toFixed(2)} ₺
+                      </span>
+                      <span className="text-[10px] font-black bg-emerald-600 text-white px-2 py-0.5 rounded-full">
+                        %{bundleDiscountPct} İNDİRİM
+                      </span>
+                    </div>
+                    <button
+                      onClick={applyBundleToCart}
+                      className="mt-2 bg-[#0057FF] hover:bg-blue-700 text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm"
+                    >
+                      Özel Seti Sepete Ekle
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Ürün Seçim Grid'i */}
+            <div className="p-5 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 bg-slate-50">
+              {products.map((prod) => {
+                const isSelected = bundleSelection.some(
+                  (p) => p.id === prod.id
+                );
+                return (
+                  <div
+                    key={prod.id}
+                    onClick={() => toggleBundleItem(prod)}
+                    className={`cursor-pointer rounded-2xl border p-3 bg-white transition flex flex-col justify-between ${
+                      isSelected
+                        ? "border-[#0057FF] ring-2 ring-[#0057FF]/20"
+                        : "border-slate-200 hover:border-blue-300"
+                    }`}
+                  >
+                    <div>
+                      <div className="relative aspect-square bg-white rounded-xl p-2 flex items-center justify-center mb-2">
+                        <img
+                          src={prod.image_url}
+                          alt={prod.title}
+                          className="max-h-24 object-contain"
+                        />
+                        {isSelected && (
+                          <div className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#0057FF] text-white flex items-center justify-center">
+                            <Check className="w-3.5 h-3.5" />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-xs font-bold text-slate-900 line-clamp-2">
+                        {prod.title}
+                      </p>
+                    </div>
+                    <p className="text-sm font-black text-[#0057FF] mt-2">
+                      {prod.price.toFixed(2)} ₺
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Ürün Detay Penceresi */}
       {selectedProduct && (
         <div
@@ -1072,7 +1317,7 @@ export default function PasajdanalStore() {
                         ₺
                       </span>
                       <span className="block text-xs font-bold text-emerald-700 mt-1">
-                        Kadir&apos;in %{discountPercent} Özel Fırsatı Uygulandı
+                        %{discountPercent} Özel Fırsat Uygulandı ({discountCode})
                       </span>
                     </div>
                   ) : (
@@ -1229,7 +1474,7 @@ export default function PasajdanalStore() {
                     </div>
                     <div className="flex justify-between items-center text-xs font-bold text-emerald-600">
                       <span>
-                        Kadir Özel İndirimi ({discountCode} • %{discountPercent})
+                        Özel İndirim ({discountCode} • %{discountPercent})
                       </span>
                       <span>
                         -
@@ -1326,7 +1571,7 @@ export default function PasajdanalStore() {
               <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl space-y-1">
                 {discountPercent > 0 && (
                   <div className="flex justify-between text-xs font-bold text-emerald-600">
-                    <span>Kadir Fırsat İndirimi ({discountCode}):</span>
+                    <span>Uygulanan İndirim ({discountCode}):</span>
                     <span>-{discountAmount.toFixed(2)} ₺</span>
                   </div>
                 )}
