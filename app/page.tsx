@@ -797,7 +797,7 @@ export default function PasajdanalStore() {
     [cart]
   );
 
-  const cartSubtotal = useMemo(() => {
+  const rawCartSubtotal = useMemo(() => {
     return cart.reduce((sum, item) => {
       const unitPrice = item.isSubscription
         ? item.product.price * 0.88
@@ -806,18 +806,32 @@ export default function PasajdanalStore() {
     }, 0);
   }, [cart]);
 
+  // 1. Faz: Kademeli Sepet Ödülü (500 ₺ Ücretsiz Kargo, 1.000 ₺ %5 Ek Avantaj)
+  const tier2Threshold = 1000;
+  const effectiveDiscountPercent = useMemo(() => {
+    if (discountPercent > 0) return discountPercent;
+    if (rawCartSubtotal >= tier2Threshold) return 5;
+    return 0;
+  }, [discountPercent, rawCartSubtotal]);
+
+  const effectiveDiscountCode = useMemo(() => {
+    if (discountPercent > 0) return discountCode;
+    if (rawCartSubtotal >= tier2Threshold) return "KADEMELI5";
+    return null;
+  }, [discountPercent, discountCode, rawCartSubtotal]);
+
   const discountAmount = useMemo(() => {
-    if (discountPercent <= 0) return 0;
+    if (effectiveDiscountPercent <= 0) return 0;
     const nonSubTotal = cart.reduce((sum, item) => {
       if (item.isSubscription) return sum;
       return sum + item.product.price * item.quantity;
     }, 0);
-    return (nonSubTotal * discountPercent) / 100;
-  }, [cart, discountPercent]);
+    return (nonSubTotal * effectiveDiscountPercent) / 100;
+  }, [cart, effectiveDiscountPercent]);
 
   const cartTotal = useMemo(() => {
-    return Math.max(0, cartSubtotal - discountAmount);
-  }, [cartSubtotal, discountAmount]);
+    return Math.max(0, rawCartSubtotal - discountAmount);
+  }, [rawCartSubtotal, discountAmount]);
 
   const cartCount = useMemo(() => {
     return cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -827,6 +841,16 @@ export default function PasajdanalStore() {
   const remainingForFreeShipping = hasSubscriptionItem
     ? 0
     : Math.max(0, freeShippingThreshold - cartTotal);
+  const remainingForTier2 = Math.max(0, tier2Threshold - cartTotal);
+
+  const checkoutUpsellProducts = useMemo(() => {
+    const cartIds = new Set(cart.map((c) => String(c.product.id)));
+    return products
+      .filter(
+        (p) => p.price > 0 && p.price <= 600 && !cartIds.has(String(p.id))
+      )
+      .slice(0, 2);
+  }, [products, cart]);
 
   const formatIntervalLabel = (days?: number) => {
     if (days === 15) return "15 Günde Bir";
@@ -867,7 +891,9 @@ export default function PasajdanalStore() {
             : c.product.price,
           quantity: c.quantity,
           subscription_interval: c.isSubscription ? c.intervalDays || 30 : null,
-          applied_discount: c.isSubscription ? "ABONE12" : discountCode || null,
+          applied_discount: c.isSubscription
+            ? "ABONE12"
+            : effectiveDiscountCode || null,
         })),
       },
     ]);
@@ -953,12 +979,12 @@ export default function PasajdanalStore() {
         </div>
       </div>
 
-      {discountPercent > 0 && discountCode && (
+      {effectiveDiscountPercent > 0 && effectiveDiscountCode && (
         <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs py-2 px-4 shadow-xs">
           <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 font-bold">
             <Tag className="w-3.5 h-3.5" />
             <span>
-              Özel Fırsat Aktif: Tek seferlik ürünlerde %{discountPercent} İndirim ({discountCode}) Uygulanıyor!
+              Özel Fırsat Aktif: Tek seferlik ürünlerde %{effectiveDiscountPercent} İndirim ({effectiveDiscountCode}) Uygulanıyor!
             </span>
           </div>
         </div>
@@ -2118,7 +2144,7 @@ export default function PasajdanalStore() {
                           <span className="text-base font-black text-slate-900">
                             {(
                               selectedProduct.price *
-                              (1 - discountPercent / 100)
+                              (1 - effectiveDiscountPercent / 100)
                             ).toLocaleString("tr-TR", {
                               minimumFractionDigits: 2,
                               maximumFractionDigits: 2,
@@ -2209,14 +2235,15 @@ export default function PasajdanalStore() {
                 </button>
               </div>
 
+              {/* 1. Faz: Kademeli Canlı Sepet Ödül Barı */}
               {cart.length > 0 && (
-                <div className="mt-4 bg-blue-50/80 border border-blue-100 rounded-xl p-3">
+                <div className="mt-4 bg-blue-50/80 border border-blue-100 rounded-xl p-3.5 space-y-2">
                   <p className="text-xs font-semibold text-slate-800">
                     {remainingForFreeShipping === 0 ? (
                       <span className="text-emerald-700 font-bold">
                         {hasSubscriptionItem
                           ? "Abonelik Ayrıcalığı: Tüm gönderimlerinizde Ücretsiz Kargo!"
-                          : "Tebrikler! Siparişiniz Ücretsiz Kargo kazandınız."}
+                          : "1. Kademe Tamamlandı: Ücretsiz Kargo Kazandınız!"}
                       </span>
                     ) : (
                       <>
@@ -2228,20 +2255,27 @@ export default function PasajdanalStore() {
                       </>
                     )}
                   </p>
-                  <div className="w-full h-1.5 bg-blue-200/70 rounded-full mt-2 overflow-hidden">
+                  <div className="w-full h-2 bg-blue-200/70 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#0057FF] transition-all duration-300"
+                      className="h-full bg-gradient-to-r from-[#0057FF] to-emerald-500 transition-all duration-300"
                       style={{
                         width: `${
                           hasSubscriptionItem
                             ? 100
-                            : Math.min(
-                                100,
-                                (cartTotal / freeShippingThreshold) * 100
-                              )
+                            : Math.min(100, (cartTotal / tier2Threshold) * 100)
                         }%`,
                       }}
                     />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                    <span>
+                      {remainingForTier2 === 0
+                        ? "2. Kademe Aktif: %5 Ek Sepet Avantajı!"
+                        : `2. Kademe (%5 Ek İndirim) için ${remainingForTier2.toFixed(
+                            2
+                          )} ₺`}
+                    </span>
+                    <span className="text-[#0057FF]">500 ₺ / 1.000 ₺</span>
                   </div>
                 </div>
               )}
@@ -2254,7 +2288,7 @@ export default function PasajdanalStore() {
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3 mt-4 max-h-[50vh] overflow-y-auto pr-1">
+                <div className="space-y-3 mt-4 max-h-[46vh] overflow-y-auto pr-1">
                   {cart.map((item, idx) => {
                     const effectivePrice = item.isSubscription
                       ? item.product.price * 0.88
@@ -2324,10 +2358,11 @@ export default function PasajdanalStore() {
 
             {cart.length > 0 && (
               <div className="border-t border-slate-100 pt-4 space-y-2">
-                {discountPercent > 0 && discountAmount > 0 && (
+                {effectiveDiscountPercent > 0 && discountAmount > 0 && (
                   <div className="flex justify-between items-center text-xs font-bold text-emerald-600">
                     <span>
-                      Ek İndirim ({discountCode} • %{discountPercent})
+                      Sepet Avantajı ({effectiveDiscountCode} • %
+                      {effectiveDiscountPercent})
                     </span>
                     <span>
                       -
@@ -2371,7 +2406,7 @@ export default function PasajdanalStore() {
 
       {isCheckoutOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl max-h-[92vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-5">
               <h2 className="text-lg font-black text-slate-950">
                 Teslimat & Ödeme Bilgileri
@@ -2421,6 +2456,45 @@ export default function PasajdanalStore() {
                 <option value="kapida_odeme">Kapıda Nakit / Kart ile Ödeme</option>
                 <option value="havale_eft">Havale / EFT (%5 İndirimli)</option>
               </select>
+
+              {/* 1. Faz: Kasa Önü Ek Ürünler (Checkout Upsell) */}
+              {checkoutUpsellProducts.length > 0 && (
+                <div className="bg-blue-50/70 border border-blue-100 rounded-2xl p-3.5 space-y-2.5">
+                  <p className="text-xs font-black text-slate-900">
+                    Kargoya Tek Tıkla Ekleyebileceğiniz Tamamlayıcı Ürünler
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {checkoutUpsellProducts.map((upsell) => (
+                      <div
+                        key={upsell.id}
+                        className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center gap-2.5"
+                      >
+                        <img
+                          src={upsell.image_url}
+                          alt={upsell.title}
+                          className="w-11 h-11 object-contain rounded-lg border border-slate-100 p-0.5 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] font-bold text-slate-900 truncate">
+                            {upsell.title}
+                          </p>
+                          <p className="text-xs font-black text-[#0057FF]">
+                            {upsell.price.toFixed(2)} ₺
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => addToCart(upsell, false, 30)}
+                            className="mt-1 text-[10px] font-bold bg-slate-950 hover:bg-[#0057FF] text-white px-2.5 py-1 rounded-md transition"
+                          >
+                            + Ekle
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl space-y-1">
                 {hasSubscriptionItem && (
                   <p className="text-xs font-bold text-emerald-700">
