@@ -29,6 +29,7 @@ import {
   Camera,
   Gift,
   Check,
+  Activity,
 } from "lucide-react";
 
 const supabase = createClient(
@@ -51,6 +52,13 @@ interface CartItem {
   quantity: number;
 }
 
+interface PulseNotification {
+  title: string;
+  subtitle: string;
+  imageUrl?: string;
+  badge: string;
+}
+
 export default function PasajdanalStore() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,6 +75,10 @@ export default function PasajdanalStore() {
   // 4. ÖZELLİK: Akıllı Paket Oluşturucu ("Kendi Setini Yap & Kazan")
   const [isBundleOpen, setIsBundleOpen] = useState(false);
   const [bundleSelection, setBundleSelection] = useState<Product[]>([]);
+
+  // 5. ÖZELLİK: Canlı Mağaza Nabzı (Gerçek Zamanlı Sipariş & Stok Akışı)
+  const [pulseNotice, setPulseNotice] = useState<PulseNotification | null>(null);
+  const [pulseDismissed, setPulseDismissed] = useState(false);
 
   // Kadir'in Görsel & İhtiyaç Eşleştirici Vitrin Filtresi
   const [aiMatchedIds, setAiMatchedIds] = useState<string[] | null>(null);
@@ -122,6 +134,90 @@ export default function PasajdanalStore() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isThinking]);
+
+  // 5. ÖZELLİK: Supabase Gerçek Sipariş & Canlı Mağaza Nabzı Döngüsü
+  useEffect(() => {
+    if (products.length === 0 || pulseDismissed) return;
+
+    let recentOrders: any[] = [];
+
+    const loadRecentOrders = async () => {
+      const { data } = await supabase
+        .from("store_orders")
+        .select("city, items, created_at")
+        .order("created_at", { ascending: false })
+        .limit(8);
+      if (data && data.length > 0) {
+        recentOrders = data;
+      }
+    };
+
+    loadRecentOrders();
+
+    // Yeni sipariş düştüğünde anında canlı göster
+    const channel = supabase
+      .channel("live-store-orders")
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "store_orders" },
+        (payload: any) => {
+          const newOrder = payload.new;
+          const firstItem = Array.isArray(newOrder?.items)
+            ? newOrder.items[0]
+            : null;
+          const matchedProd = products.find(
+            (p) => String(p.id) === String(firstItem?.id)
+          );
+
+          setPulseNotice({
+            badge: "CANLI SİPARİŞ",
+            title: `${newOrder?.city || "Türkiye"} bölgesinden yeni sipariş`,
+            subtitle:
+              firstItem?.title ||
+              matchedProd?.title ||
+              "PASAJDANAL seçkin ürünü az önce sipariş edildi",
+            imageUrl: matchedProd?.image_url || products[0]?.image_url,
+          });
+          setTimeout(() => setPulseNotice(null), 6500);
+        }
+      )
+      .subscribe();
+
+    // Periyodik canlı mağaza aktivitesi (gerçek sipariş geçmişi + katalog ürünleri)
+    let pointer = 0;
+    const interval = setInterval(() => {
+      if (recentOrders.length > 0) {
+        const ord = recentOrders[pointer % recentOrders.length];
+        const firstItem = Array.isArray(ord?.items) ? ord.items[0] : null;
+        const matchedProd = products.find(
+          (p) => String(p.id) === String(firstItem?.id)
+        );
+        setPulseNotice({
+          badge: "SON SİPARİŞ",
+          title: `${ord.city || "Türkiye"} şehrinden sipariş verildi`,
+          subtitle: firstItem?.title || products[pointer % products.length].title,
+          imageUrl:
+            matchedProd?.image_url ||
+            products[pointer % products.length].image_url,
+        });
+      } else {
+        const prod = products[pointer % products.length];
+        setPulseNotice({
+          badge: "POPÜLER ÜRÜN",
+          title: "Şu an mağazada inceleniyor",
+          subtitle: prod.title,
+          imageUrl: prod.image_url,
+        });
+      }
+      pointer += 1;
+      setTimeout(() => setPulseNotice(null), 6000);
+    }, 18000);
+
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [products, pulseDismissed]);
 
   const speakText = (
     text: string,
@@ -1140,7 +1236,6 @@ export default function PasajdanalStore() {
               </button>
             </div>
 
-            {/* Seçilen Set Önizleme Çubuğu */}
             <div className="bg-blue-50/70 border-b border-blue-100 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 {[0, 1, 2].map((slotIdx) => {
@@ -1207,7 +1302,6 @@ export default function PasajdanalStore() {
               </div>
             </div>
 
-            {/* Ürün Seçim Grid'i */}
             <div className="p-5 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 bg-slate-50">
               {products.map((prod) => {
                 const isSelected = bundleSelection.some(
@@ -1595,6 +1689,42 @@ export default function PasajdanalStore() {
               </button>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* 5. ÖZELLİK: Sol Alt Canlı Mağaza Nabzı Bildirim Kartı */}
+      {pulseNotice && !pulseDismissed && (
+        <div className="fixed bottom-5 left-5 z-30 max-w-xs sm:max-w-sm bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl rounded-2xl p-3 flex items-center gap-3 animate-fade-in">
+          {pulseNotice.imageUrl && (
+            <img
+              src={pulseNotice.imageUrl}
+              alt={pulseNotice.subtitle}
+              className="w-12 h-12 rounded-xl object-contain bg-white border border-slate-100 p-1 shrink-0"
+            />
+          )}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Activity className="w-3 h-3 text-emerald-600 shrink-0" />
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                {pulseNotice.badge}
+              </span>
+            </div>
+            <p className="text-xs font-bold text-slate-900 truncate mt-0.5">
+              {pulseNotice.title}
+            </p>
+            <p className="text-[11px] text-slate-500 truncate">
+              {pulseNotice.subtitle}
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              setPulseDismissed(true);
+              setPulseNotice(null);
+            }}
+            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
