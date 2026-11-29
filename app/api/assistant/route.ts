@@ -15,6 +15,7 @@ export async function POST(req: Request) {
       return NextResponse.json({
         reply: "Merhaba! Hoş geldiniz, nasıl yardımcı olabilirim?",
         mood: "warm",
+        action: null,
       });
     }
 
@@ -36,38 +37,50 @@ export async function POST(req: Request) {
             order.total_amount || 0
           ).toFixed(2)} TL tutarındaki paketiniz kargoya verildiğinde size anında SMS gelecek.`,
           mood: "calm",
+          action: null,
         });
       } else {
         return NextResponse.json({
           reply: `${orderNo} numaralı siparişi şu an sistemde göremedim, rakamları kontrol edip tekrar paylaşabilir misiniz? Hemen bakalım.`,
           mood: "calm",
+          action: null,
         });
       }
     }
 
-    // 2. Katalogdan Aktif Ürünleri Çek
+    // 2. Katalogdan Aktif Ürünleri ID ve Barkodlarıyla Çek
     const { data: products } = await supabase
       .from("master_products")
-      .select("product_name, sale_price, category, image_url, description")
+      .select("id, master_sku, barcode, product_name, sale_price, category, image_url, description")
       .not("image_url", "is", null)
       .neq("image_url", "")
       .limit(250);
 
-    const activeProducts = (products || []).filter(
-      (p: any) =>
-        p.image_url &&
-        p.image_url.startsWith("http") &&
-        Number(p.sale_price || 0) > 0
-    );
+    const activeProducts = (products || [])
+      .filter(
+        (p: any) =>
+          p.image_url &&
+          p.image_url.startsWith("http") &&
+          Number(p.sale_price || 0) > 0
+      )
+      .map((p: any, idx: number) => ({
+        id: String(p.id ?? p.master_sku ?? idx),
+        barcode: (p.barcode || p.master_sku || "").trim(),
+        title: (p.product_name || "PASAJDANAL Özel Ürün").trim(),
+        price: Number(p.sale_price || 0),
+        category: (p.category || "Öne Çıkanlar").trim(),
+        image_url: p.image_url.trim(),
+        description: (p.description || "").trim(),
+      }));
 
     const keywords = qLower
       .replace(/[^a-zçğıöşü0-9\s]/gi, " ")
       .split(/\s+/)
       .filter((w: string) => w.length > 2);
 
-    const matchedProducts = activeProducts.filter((p: any) => {
-      const title = (p.product_name || "").toLowerCase();
-      const cat = (p.category || "").toLowerCase();
+    const matchedProducts = activeProducts.filter((p) => {
+      const title = p.title.toLowerCase();
+      const cat = p.category.toLowerCase();
       return keywords.some((kw: string) => title.includes(kw) || cat.includes(kw));
     });
 
@@ -84,32 +97,35 @@ export async function POST(req: Request) {
     const geminiKey = process.env.GEMINI_API_KEY;
     if (geminiKey) {
       const catalogList = (matchedProducts.length > 0
-        ? matchedProducts.slice(0, 6)
-        : activeProducts.slice(0, 12)
+        ? matchedProducts.slice(0, 8)
+        : activeProducts.slice(0, 14)
       )
         .map(
-          (p: any) =>
-            `- Ürün: ${p.product_name} | Kategori: ${p.category || "Genel"} | Fiyat: ${Number(
-              p.sale_price
-            ).toFixed(2)} TL | Açıklama: ${p.description || "Katalogda detay yok, Google aramasından teknik özelliklerini tamamla"}`
+          (p) =>
+            `- ID:${p.id} | Ürün: ${p.title} | Kategori: ${p.category} | Fiyat: ${p.price.toFixed(
+              2
+            )} TL | Açıklama: ${p.description || "Google aramasından teknik özelliklerini tamamla"}`
         )
         .join("\n");
 
-      const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza müdürü/danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
+      const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
 
-KİŞİLİK, BİLGİ VE SATIŞ KURALLARI:
-1. Hal hatır ("nasılsın", "iyi misin", "selam", "kolay gelsin", "kimsin") gibi gündelik sorulara gerçek bir insan gibi içtenlikle karşılık ver, halini hatırını sor ve bunaltmadan konuyu ihtiyacına bağla.
-2. ÜRÜN BİLGİSİ TAMAMLAMA (GOOGLE ARAMA): Katalogdaki ürün açıklaması eksik veya boş olsa bile, Google Search aracını kullanarak o ürünün gerçek teknik özelliklerini, kullanım alanlarını, ne işe yaradığını ve avantajlarını araştırıp müşteriye net, güven veren yanıtlar ver. Asla "açıklaması yazmıyor" deme.
-3. SİPARİŞ REHBERLİĞİ: Müşteri nasıl sipariş vereceğini sorarsa veya kararsız kalırsa tüm adımlarda rehberlik et:
-   - Önce ürün kartındaki "Sepete Ekle" butonuna basmasını,
-   - Sağda açılan sepet ekranından "Güvenli Siparişi Tamamla" butonuna tıklamasını,
-   - Ad Soyad, Cep Telefonu, İl/İlçe, Açık Adres bilgilerini girip Kapıda Nakit/Kart veya Havale/EFT (%5 indirimli) seçeneklerinden birini seçerek siparişini saniyeler içinde onaylayabileceğini adım adım anlat.
-   - Ayrıca 500 TL üzeri ücretsiz kargo, saat 16:00'a kadar aynı gün kargo ve 14 gün koşulsuz iade güvencesini doğal biçimde hatırlat.
-4. Sıkıcı uzun paragraflar kurma; yanıtların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
-5. Müşterinin mesajına göre ses tonunu ("mood") belirle:
-   - "energetic": Selamlaşma, hal hatır, ürün önerisi ve kampanya konuşmalarında sıcak ve özgüvenli ton.
-   - "calm": Kargo, iade, teknik detay, tereddüt veya sipariş takibi sorularında güven veren, sakin ve profesyonel ton.
-   - "warm": Kısa onaylar ve genel sohbetlerde samimi doğal ton.
+EYLEM (SEPET VE SİPARİŞ) YETKİLERİN:
+Müşteri senden bir ürünü sepete eklemeni, sepeti açmanı veya sipariş/ödeme ekranına geçmeni isterse konuşmanın yanında "action" alanını doldurarak mağaza arayüzünü doğrudan yönetebilirsin:
+- Müşteri "sepete ekle", "bunu alayım", "sepete at", "2 tane ekle" gibi bir istekte bulunursa: Konuşma geçmişinde geçen veya mesajda tarif edilen en uygun ürünün ID'sini bul ve:
+  "action": {"type": "ADD_TO_CART", "productIds": ["urun_id_1"]}
+- Müşteri "sepetimi aç", "sepetimde ne var" derse:
+  "action": {"type": "OPEN_CART"}
+- Müşteri "siparişi tamamla", "ödeme ekranını aç", "satın almak istiyorum" derse:
+  "action": {"type": "OPEN_CHECKOUT"}
+- Normal sohbet ve bilgi sorularında:
+  "action": null
+
+DİĞER KURALLAR:
+1. Hal hatır ("nasılsın", "iyi misin", "selam") gibi gündelik sorulara gerçek bir insan gibi içtenlikle karşılık ver, bunaltmadan ihtiyacına bağla.
+2. Katalogdaki ürün açıklaması eksik olsa bile Google Search aracını kullanarak ürünün gerçek teknik özelliklerini ve kullanım alanlarını araştırıp müşteriye güvenle anlat.
+3. Cevapların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
+4. Ses tonu ("mood"): "energetic" (selamlaşma, öneri, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
 
 MAĞAZA KATALOĞU:
 ${catalogList || "Yeni sezon ürünler vitrine yükleniyor."}
@@ -120,7 +136,7 @@ ${recentHistory}
 MÜŞTERİNİN YENİ MESAJI: "${question}"
 
 Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçbir metin ekleme):
-{"reply": "Kadir'in cevabı", "mood": "energetic"}`;
+{"reply": "Kadir'in cevabı", "mood": "energetic", "action": null}`;
 
       const aiRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
@@ -155,17 +171,51 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
               mood: ["energetic", "calm", "warm"].includes(parsed.mood)
                 ? parsed.mood
                 : "warm",
+              action: parsed.action || null,
             });
           }
         } catch {
           if (rawText) {
-            return NextResponse.json({ reply: rawText, mood: "warm" });
+            return NextResponse.json({ reply: rawText, mood: "warm", action: null });
           }
         }
       }
     }
 
-    // Yedek Akıllı Kural Motoru
+    // Yedek Akıllı Kural Motoru (Sepet Ekleme + Sohbet)
+    const wantsAddToCart =
+      qLower.includes("sepete ekle") ||
+      qLower.includes("sepete at") ||
+      qLower.includes("bunu al") ||
+      qLower.includes("ekler misin");
+
+    if (wantsAddToCart) {
+      const target = matchedProducts[0] || activeProducts[0];
+      if (target) {
+        return NextResponse.json({
+          reply: `Harika seçim! ${target.title} ürününü hemen sepetinize ekledim. İsterseniz başka ürün ekleyebilir veya sepetinizden siparişi hemen tamamlayabilirsiniz.`,
+          mood: "energetic",
+          action: { type: "ADD_TO_CART", productIds: [target.id] },
+        });
+      }
+    }
+
+    if (qLower.includes("sepeti aç") || qLower.includes("sepetim")) {
+      return NextResponse.json({
+        reply: "Sepetinizi hemen açıyorum, ürünleri ve toplam tutarı kontrol edebilirsiniz.",
+        mood: "warm",
+        action: { type: "OPEN_CART" },
+      });
+    }
+
+    if (qLower.includes("siparişi tamamla") || qLower.includes("ödeme ekranı")) {
+      return NextResponse.json({
+        reply: "Teslimat ve ödeme ekranını açıyorum, bilgilerinizi girip siparişinizi saniyeler içinde onaylayabilirsiniz.",
+        mood: "energetic",
+        action: { type: "OPEN_CHECKOUT" },
+      });
+    }
+
     if (
       qLower.includes("nasılsın") ||
       qLower.includes("naber") ||
@@ -175,51 +225,35 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
     ) {
       return NextResponse.json({
         reply:
-          "Çok teşekkür ederim, gayet iyiyim! Sizin gününüz nasıl geçiyor? Bugün incelemek istediğiniz özel bir ürün varsa özellikleriyle birlikte memnuniyetle anlatayım.",
+          "Çok teşekkür ederim, gayet iyiyim! Sizin gününüz nasıl geçiyor? Bugün incelemek veya sepetinize eklemek istediğiniz bir ürün varsa hemen yardımcı olayım.",
         mood: "energetic",
-      });
-    }
-
-    if (
-      qLower.includes("sipariş") ||
-      qLower.includes("nasıl alırım") ||
-      qLower.includes("satın al")
-    ) {
-      return NextResponse.json({
-        reply:
-          "Sipariş vermek çok pratik: Beğendiğiniz ürünün altındaki Sepete Ekle butonuna basın, ardından sağda açılan sepetten Güvenli Siparişi Tamamla seçeneğine tıklayın. Adres ve telefon bilgilerinizi girip kapıda ödeme veya havale seçeneğiyle siparişinizi hemen onaylayabilirsiniz.",
-        mood: "calm",
+        action: null,
       });
     }
 
     if (matchedProducts.length > 0) {
       const first = matchedProducts[0];
-      const altText =
-        matchedProducts.length > 1
-          ? ` Alternatif olarak ${matchedProducts[1].product_name} ürünümüze de ${Number(
-              matchedProducts[1].sale_price
-            ).toFixed(2)} TL fiyatıyla göz atabilirsiniz.`
-          : "";
       return NextResponse.json({
-        reply: `${first.product_name} şu an stoklarımızda hazır ve ${Number(
-          first.sale_price
-        ).toFixed(
+        reply: `${first.title} şu an stoklarımızda hazır ve ${first.price.toFixed(
           2
-        )} TL fiyatıyla aynı gün kargoya veriliyor.${altText} Sepetinize ekleyip kapıda ödeme seçeneğiyle hemen sipariş verebilirsiniz.`,
+        )} TL fiyatıyla aynı gün kargoya veriliyor. İsterseniz "sepete ekle" demeniz yeterli, hemen sizin için ekleyeyim.`,
         mood: "energetic",
+        action: null,
       });
     }
 
     return NextResponse.json({
       reply:
-        "Memnuniyetle yardımcı olurum! İlgilendiğiniz ürünün adını söylerseniz tüm teknik özelliklerini ve fiyat bilgisini paylaşabilir, sipariş adımında size eşlik edebilirim.",
+        "Memnuniyetle yardımcı olurum! İlgilendiğiniz ürünün adını söylerseniz özelliklerini anlatabilir, isterseniz doğrudan sepetinize ekleyebilirim.",
       mood: "warm",
+      action: null,
     });
   } catch {
     return NextResponse.json({
       reply:
         "Kısa bir bağlantı gecikmesi oldu kusura bakmayın, sorunuzu tekrar paylaşabilir misiniz?",
       mood: "calm",
+      action: null,
     });
   }
 }
