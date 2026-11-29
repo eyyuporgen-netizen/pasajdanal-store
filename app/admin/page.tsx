@@ -19,6 +19,8 @@ import {
   AlertTriangle,
   Barcode,
   Image as ImageIcon,
+  FileSpreadsheet,
+  Truck,
 } from "lucide-react";
 
 const supabaseUrl =
@@ -39,6 +41,8 @@ interface AdminProduct {
   description: string;
 }
 
+type OrderStatus = "Hazırlanıyor" | "Kargolandı" | "Teslim Edildi" | "İptal";
+
 interface StoreOrder {
   id: string | number;
   order_number: string;
@@ -48,6 +52,8 @@ interface StoreOrder {
   shipping_address: string;
   payment_method: string;
   total_amount: number;
+  status?: OrderStatus | string;
+  tracking_code?: string;
   items: any[];
   created_at?: string;
 }
@@ -73,6 +79,15 @@ interface DemandLog {
   created_at?: string;
 }
 
+interface BulkParsedItem {
+  barcode: string;
+  title: string;
+  category: string;
+  price: number;
+  stock: number;
+  image_url: string;
+}
+
 export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<
     "products" | "orders" | "subscriptions" | "demand"
@@ -86,6 +101,13 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("Tümü");
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>("Tümü");
+  const [trackingDrafts, setTrackingDrafts] = useState<
+    Record<string | number, string>
+  >({});
+  const [updatingOrderId, setUpdatingOrderId] = useState<
+    string | number | null
+  >(null);
   const [copiedBarcode, setCopiedBarcode] = useState<string | null>(null);
 
   // Ürün Ekleme / Düzenleme Modalı
@@ -95,6 +117,11 @@ export default function AdminDashboard() {
   );
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+
+  // Toplu Barkod / Ürün İçe Aktarma Modalı
+  const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [bulkRawText, setBulkRawText] = useState("");
+  const [bulkImporting, setBulkImporting] = useState(false);
 
   // Form Alanları
   const [formTitle, setFormTitle] = useState("");
@@ -182,6 +209,53 @@ export default function AdminDashboard() {
       .limit(200);
     if (!error && data) {
       setOrders(data);
+      const drafts: Record<string | number, string> = {};
+      data.forEach((o: StoreOrder) => {
+        if (o.tracking_code) drafts[o.id] = o.tracking_code;
+      });
+      setTrackingDrafts((prev) => ({ ...drafts, ...prev }));
+    }
+  }
+
+  async function handleUpdateOrderStatus(
+    order: StoreOrder,
+    nextStatus: OrderStatus
+  ) {
+    setUpdatingOrderId(order.id);
+    const trackingCode = (trackingDrafts[order.id] ?? order.tracking_code ?? "").trim();
+
+    const updatePayload: Record<string, any> = {
+      status: nextStatus,
+    };
+    if (trackingCode) {
+      updatePayload.tracking_code = trackingCode;
+    }
+
+    const { error } = await supabase
+      .from("store_orders")
+      .update(updatePayload)
+      .eq("id", order.id);
+
+    setUpdatingOrderId(null);
+
+    if (!error) {
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                status: nextStatus,
+                tracking_code: trackingCode || o.tracking_code,
+              }
+            : o
+        )
+      );
+    } else {
+      alert(
+        "Sipariş durumu güncellenemedi (" +
+          error.message +
+          "). store_orders tablosunda 'status' ve 'tracking_code' sütunlarının bulunduğundan emin olun."
+      );
     }
   }
 
@@ -208,6 +282,96 @@ export default function AdminDashboard() {
       }
     } catch {
       // Tablo yoksa sessiz geç
+    }
+  }
+
+  const parsedBulkItems = useMemo<BulkParsedItem[]>(() => {
+    const lines = bulkRawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const results: BulkParsedItem[] = [];
+    for (const line of lines) {
+      // Başlık satırını atla
+      const lower = line.toLowerCase();
+      if (
+        lower.startsWith("barkod") &&
+        (lower.includes("ürün") || lower.includes("urun") || lower.includes("ad"))
+      ) {
+        continue;
+      }
+
+      const sep = line.includes("\t")
+        ? "\t"
+        : line.includes(";")
+        ? ";"
+        : line.includes("|")
+        ? "|"
+        : ",";
+
+      const cols = line.split(sep).map((c) => c.trim());
+      if (cols.length < 2) continue;
+
+      const barcode = cols[0] || "";
+      const title = cols[1] || "";
+      const category = cols[2] || "Genel";
+      const price = Number((cols[3] || "0").replace(",", "."));
+      const stock = Number(cols[4] || "10");
+      const image_url = cols[5] || "";
+
+      if (!title) continue;
+      results.push({
+        barcode,
+        title,
+        category,
+        price: isNaN(price) ? 0 : price,
+        stock: isNaN(stock) ? 0 : stock,
+        image_url,
+      });
+    }
+    return results;
+  }, [bulkRawText]);
+
+  const handleBulkCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setBulkRawText(reader.result);
+      }
+    };
+    reader.readAsText(file, "UTF-8");
+    e.target.value = "";
+  };
+
+  async function handleBulkImport() {
+    if (parsedBulkItems.length === 0) return;
+    setBulkImporting(true);
+    try {
+      const rows = parsedBulkItems.map((item) => ({
+        title: item.title,
+        product_name: item.title,
+        barcode: item.barcode,
+        category: item.category,
+        price: item.price,
+        sale_price: item.price,
+        stock: item.stock,
+        stock_quantity: item.stock,
+        image_url: item.image_url,
+      }));
+
+      const { error } = await supabase.from("master_products").insert(rows);
+      if (error) {
+        alert("Toplu aktarım hatası: " + error.message);
+      } else {
+        setBulkRawText("");
+        setIsBulkOpen(false);
+        await fetchProducts();
+      }
+    } finally {
+      setBulkImporting(false);
     }
   }
 
@@ -259,7 +423,6 @@ export default function AdminDashboard() {
         });
 
       if (uploadErr) {
-        // Storage bucket yoksa base64 fallback ile görseli yine önizlemeye al
         const reader = new FileReader();
         reader.onload = () => {
           if (typeof reader.result === "string") {
@@ -383,6 +546,13 @@ export default function AdminDashboard() {
     });
   }, [products, categoryFilter, searchTerm]);
 
+  const filteredOrders = useMemo(() => {
+    if (orderStatusFilter === "Tümü") return orders;
+    return orders.filter(
+      (o) => (o.status || "Hazırlanıyor") === orderStatusFilter
+    );
+  }, [orders, orderStatusFilter]);
+
   const stats = useMemo(() => {
     const totalStock = products.reduce((s, p) => s + (p.stock || 0), 0);
     const lowStockCount = products.filter((p) => p.stock <= 5).length;
@@ -404,11 +574,24 @@ export default function AdminDashboard() {
     };
   }, [products, orders, subscriptions]);
 
+  const getOrderBadgeStyle = (status?: string) => {
+    switch (status || "Hazırlanıyor") {
+      case "Kargolandı":
+        return "bg-sky-50 text-sky-700 border-sky-200";
+      case "Teslim Edildi":
+        return "bg-emerald-50 text-emerald-700 border-emerald-200";
+      case "İptal":
+        return "bg-rose-50 text-rose-700 border-rose-200";
+      default:
+        return "bg-amber-50 text-amber-800 border-amber-200";
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans antialiased">
       {/* Üst Bar */}
       <header className="sticky top-0 z-30 bg-slate-950 text-white border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <a
               href="/"
@@ -437,6 +620,13 @@ export default function AdminDashboard() {
               <RefreshCw
                 className={`w-4 h-4 ${loading ? "animate-spin" : ""}`}
               />
+            </button>
+            <button
+              onClick={() => setIsBulkOpen(true)}
+              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span className="hidden sm:inline">Toplu Barkod / Ürün</span>
             </button>
             <button
               onClick={openNewProductModal}
@@ -698,67 +888,157 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* SEKME 2: SİPARİŞLER */}
+        {/* SEKME 2: SİPARİŞLER & DURUM GÜNCELLEME */}
         {activeTab === "orders" && (
-          <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs">
-            {orders.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
-                Henüz kayıtlı sipariş bulunmuyor.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {orders.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  "Tümü",
+                  "Hazırlanıyor",
+                  "Kargolandı",
+                  "Teslim Edildi",
+                  "İptal",
+                ].map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setOrderStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      orderStatusFilter === st
+                        ? "bg-[#0057FF] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
                   >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-black bg-blue-50 text-[#0057FF] px-2.5 py-0.5 rounded-md">
-                          {ord.order_number}
-                        </span>
-                        <span className="font-bold text-sm text-slate-900">
-                          {ord.customer_name}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          • {ord.city}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500 mt-1">
-                        Tel: {ord.customer_phone} • Adres: {ord.shipping_address}
-                      </p>
-                      {Array.isArray(ord.items) && ord.items.length > 0 && (
-                        <p className="text-xs text-slate-700 font-medium mt-1.5">
-                          Ürünler:{" "}
-                          {ord.items
-                            .map(
-                              (it: any) =>
-                                `${it.title} (x${it.quantity}${
-                                  it.barcode ? ` • Barkod: ${it.barcode}` : ""
-                                })`
-                            )
-                            .join(", ")}
-                        </p>
-                      )}
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="text-base font-black text-slate-950">
-                        {Number(ord.total_amount || 0).toLocaleString("tr-TR", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        ₺
-                      </p>
-                      <span className="text-[11px] font-semibold text-slate-500">
-                        {ord.payment_method === "havale_eft"
-                          ? "Havale / EFT"
-                          : "Kapıda Ödeme"}
-                      </span>
-                    </div>
-                  </div>
+                    {st}
+                  </button>
                 ))}
               </div>
-            )}
+              <span className="text-xs font-semibold text-slate-500">
+                Gösterilen: {filteredOrders.length} sipariş
+              </span>
+            </div>
+
+            <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs">
+              {filteredOrders.length === 0 ? (
+                <div className="p-10 text-center text-sm text-slate-500">
+                  Bu filtreye uygun sipariş bulunmuyor.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredOrders.map((ord) => {
+                    const currentStatus = (ord.status ||
+                      "Hazırlanıyor") as OrderStatus;
+                    const isBusy = updatingOrderId === ord.id;
+
+                    return (
+                      <div
+                        key={ord.id}
+                        className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-black bg-blue-50 text-[#0057FF] px-2.5 py-0.5 rounded-md">
+                              {ord.order_number}
+                            </span>
+                            <span
+                              className={`text-[11px] font-black border px-2.5 py-0.5 rounded-full ${getOrderBadgeStyle(
+                                currentStatus
+                              )}`}
+                            >
+                              {currentStatus}
+                            </span>
+                            <span className="font-bold text-sm text-slate-900">
+                              {ord.customer_name}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              • {ord.city}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            Tel: {ord.customer_phone} • Adres:{" "}
+                            {ord.shipping_address}
+                          </p>
+                          {ord.tracking_code && (
+                            <p className="text-xs font-mono font-bold text-sky-700">
+                              Kargo Takip: {ord.tracking_code}
+                            </p>
+                          )}
+                          {Array.isArray(ord.items) && ord.items.length > 0 && (
+                            <p className="text-xs text-slate-700 font-medium pt-0.5">
+                              Ürünler:{" "}
+                              {ord.items
+                                .map(
+                                  (it: any) =>
+                                    `${it.title} (x${it.quantity}${
+                                      it.barcode
+                                        ? ` • Barkod: ${it.barcode}`
+                                        : ""
+                                    })`
+                                )
+                                .join(", ")}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+                          <div className="flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5">
+                            <Truck className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            <input
+                              value={
+                                trackingDrafts[ord.id] ?? ord.tracking_code ?? ""
+                              }
+                              onChange={(e) =>
+                                setTrackingDrafts((prev) => ({
+                                  ...prev,
+                                  [ord.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Kargo takip no"
+                              className="bg-transparent text-xs font-mono w-32 outline-none text-slate-800"
+                            />
+                          </div>
+
+                          <select
+                            disabled={isBusy}
+                            value={currentStatus}
+                            onChange={(e) =>
+                              handleUpdateOrderStatus(
+                                ord,
+                                e.target.value as OrderStatus
+                              )
+                            }
+                            className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-[#0057FF]"
+                          >
+                            <option value="Hazırlanıyor">Hazırlanıyor</option>
+                            <option value="Kargolandı">Kargolandı</option>
+                            <option value="Teslim Edildi">Teslim Edildi</option>
+                            <option value="İptal">İptal</option>
+                          </select>
+
+                          <div className="text-right min-w-[95px]">
+                            <p className="text-base font-black text-slate-950">
+                              {Number(ord.total_amount || 0).toLocaleString(
+                                "tr-TR",
+                                {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                }
+                              )}{" "}
+                              ₺
+                            </p>
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              {ord.payment_method === "havale_eft"
+                                ? "Havale / EFT"
+                                : "Kapıda Ödeme"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -851,6 +1131,127 @@ export default function AdminDashboard() {
           </div>
         )}
       </main>
+
+      {/* TOPLU BARKOD / ÜRÜN İÇE AKTARMA MODALI */}
+      {isBulkOpen && (
+        <div
+          onClick={() => setIsBulkOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2.5">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h2 className="text-lg font-black text-slate-950">
+                    Toplu Barkod & Ürün İçe Aktarımı
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Her satıra:{" "}
+                    <code className="bg-slate-100 px-1.5 py-0.5 rounded">
+                      Barkod | Ürün Adı | Kategori | Fiyat | Stok | Görsel URL
+                    </code>
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsBulkOpen(false)}
+                className="p-1.5 rounded-full hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="cursor-pointer inline-flex items-center gap-1.5 bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-[#0057FF] border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold transition">
+                <Upload className="w-3.5 h-3.5" />
+                <span>CSV / TXT Dosyası Seç</span>
+                <input
+                  type="file"
+                  accept=".csv,.txt,.tsv"
+                  onChange={handleBulkCsvFile}
+                  className="hidden"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setBulkRawText(
+                    `8690001112223 | ENA LAB C Vitamini Serum 30 ml | Kişisel Bakım | 349.00 | 40 | https://example.com/serum.jpg\n8690001112224 | Madam Cosmo Tırnak Bakım Serumu 10 ml | Kozmetik | 199.00 | 30 | `
+                  )
+                }
+                className="text-xs font-bold text-[#0057FF] hover:underline"
+              >
+                Örnek Satırları Doldur
+              </button>
+            </div>
+
+            <textarea
+              rows={6}
+              value={bulkRawText}
+              onChange={(e) => setBulkRawText(e.target.value)}
+              placeholder={
+                "8691234567890 | Örnek Ürün Adı | Kategori | 299.90 | 20 | https://..."
+              }
+              className="w-full border border-slate-200 rounded-2xl p-3.5 text-xs font-mono focus:border-[#0057FF] outline-none"
+            />
+
+            {parsedBulkItems.length > 0 && (
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
+                <p className="text-xs font-black text-slate-800">
+                  Aktarıma Hazır {parsedBulkItems.length} Ürün Önizlemesi:
+                </p>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/70 text-xs">
+                  {parsedBulkItems.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="py-1.5 flex items-center justify-between gap-2"
+                    >
+                      <span className="font-mono text-slate-600">
+                        {item.barcode || "BARKOD-YOK"}
+                      </span>
+                      <span className="font-bold text-slate-900 truncate flex-1">
+                        {item.title}
+                      </span>
+                      <span className="text-slate-600">{item.category}</span>
+                      <span className="font-black text-[#0057FF]">
+                        {item.price.toFixed(2)} ₺
+                      </span>
+                      <span className="text-slate-600">
+                        {item.stock} adet
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsBulkOpen(false)}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                İptal
+              </button>
+              <button
+                type="button"
+                disabled={bulkImporting || parsedBulkItems.length === 0}
+                onClick={handleBulkImport}
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl text-xs sm:text-sm transition shadow-sm"
+              >
+                {bulkImporting
+                  ? "Aktarılıyor..."
+                  : `${parsedBulkItems.length} Ürünü Sisteme Aktar`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ÜRÜN EKLEME / DÜZENLEME MODALI */}
       {isModalOpen && (
