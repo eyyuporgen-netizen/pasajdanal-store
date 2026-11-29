@@ -31,6 +31,7 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 
 interface AdminProduct {
   id: string | number;
+  masterSku?: string;
   title: string;
   barcode: string;
   price: number;
@@ -166,21 +167,24 @@ export default function AdminDashboard() {
           row.stock ?? row.stock_quantity ?? row.quantity ?? 0
         );
         const rawCat = (row.category || row.category_name || "").trim();
+        const rawBarcode = (
+          row.barcode ||
+          row.generated_barcode ||
+          row.master_sku ||
+          ""
+        ).trim();
+        const rawSku = row.master_sku ? String(row.master_sku).trim() : undefined;
 
         return {
-          id: row.id ?? row.master_sku ?? idx,
+          id: row.id ?? rawSku ?? rawBarcode ?? idx,
+          masterSku: rawSku,
           title: (
             row.product_name ||
             row.new_title ||
             row.title ||
             "İsimsiz Ürün"
           ).trim(),
-          barcode: (
-            row.barcode ||
-            row.generated_barcode ||
-            row.master_sku ||
-            ""
-          ).trim(),
+          barcode: rawBarcode,
           price: isNaN(rawPrice) ? 0 : rawPrice,
           comparePrice: rawCompare > rawPrice ? rawCompare : undefined,
           stock: isNaN(rawStock) ? 0 : rawStock,
@@ -354,6 +358,9 @@ export default function AdminDashboard() {
     setBulkImporting(true);
     try {
       const rows = parsedBulkItems.map((item) => ({
+        master_sku:
+          item.barcode ||
+          `SKU-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         product_name: item.title,
         barcode: item.barcode,
         category: item.category,
@@ -469,10 +476,24 @@ export default function AdminDashboard() {
 
     try {
       if (editingProduct) {
+        const matchCol = editingProduct.masterSku
+          ? "master_sku"
+          : editingProduct.barcode
+          ? "barcode"
+          : "master_sku";
+        const matchVal = editingProduct.masterSku || editingProduct.barcode;
+
+        if (!matchVal) {
+          alert(
+            "Bu kayıt için master_sku veya barkod değeri bulunamadı; güncelleme yapılamıyor."
+          );
+          return;
+        }
+
         const { error } = await supabase
           .from("master_products")
           .update(payload)
-          .eq("id", editingProduct.id);
+          .eq(matchCol, matchVal);
 
         if (error) {
           alert("Güncelleme hatası: " + error.message);
@@ -481,9 +502,16 @@ export default function AdminDashboard() {
           await fetchProducts();
         }
       } else {
+        const insertPayload = {
+          ...payload,
+          master_sku:
+            cleanBarcode ||
+            `SKU-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        };
+
         const { error } = await supabase
           .from("master_products")
-          .insert([payload]);
+          .insert([insertPayload]);
 
         if (error) {
           alert("Ekleme hatası: " + error.message);
@@ -500,12 +528,31 @@ export default function AdminDashboard() {
   async function handleDeleteProduct(prod: AdminProduct) {
     if (!confirm(`"${prod.title}" ürününü silmek istediğinize emin misiniz?`))
       return;
+
+    const matchCol = prod.masterSku
+      ? "master_sku"
+      : prod.barcode
+      ? "barcode"
+      : "master_sku";
+    const matchVal = prod.masterSku || prod.barcode;
+
+    if (!matchVal) {
+      alert("Bu kayıt için master_sku veya barkod bulunamadı.");
+      return;
+    }
+
     const { error } = await supabase
       .from("master_products")
       .delete()
-      .eq("id", prod.id);
+      .eq(matchCol, matchVal);
+
     if (!error) {
-      setProducts((prev) => prev.filter((p) => p.id !== prod.id));
+      setProducts((prev) =>
+        prev.filter(
+          (p) =>
+            (p.masterSku || p.barcode) !== matchVal
+        )
+      );
     } else {
       alert("Silme hatası: " + error.message);
     }
