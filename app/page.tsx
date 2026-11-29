@@ -87,6 +87,10 @@ export default function PasajdanalStore() {
   >("all");
   const [wizardPrefersSub, setWizardPrefersSub] = useState<boolean>(false);
 
+  // 2. Faz: Çıkış Niyeti (Exit-Intent) Kadir Akıllı Teklif Penceresi
+  const [isExitOfferOpen, setIsExitOfferOpen] = useState(false);
+  const exitOfferShownRef = useRef(false);
+
   // 3D Hologram & Piramit Modu
   const [isHologramMode, setIsHologramMode] = useState(false);
   const [hologramPyramidMode, setHologramPyramidMode] = useState(false);
@@ -189,6 +193,30 @@ export default function PasajdanalStore() {
       setHoloTilt({ x: 0, y: 0 });
     }
   }, [selectedProduct]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleMouseLeave = (e: MouseEvent) => {
+      if (
+        e.clientY <= 8 &&
+        cart.length > 0 &&
+        !exitOfferShownRef.current &&
+        !isCheckoutOpen
+      ) {
+        exitOfferShownRef.current = true;
+        setIsExitOfferOpen(true);
+        logDemandEvent(
+          "exit_intent",
+          `Sepet kurtarma teklifi (${cart.length} kalem)`,
+          cart.length
+        );
+      }
+    };
+
+    document.addEventListener("mouseleave", handleMouseLeave);
+    return () => document.removeEventListener("mouseleave", handleMouseLeave);
+  }, [cart.length, isCheckoutOpen]);
 
   useEffect(() => {
     if (products.length === 0 || pulseDismissed) return;
@@ -1475,6 +1503,70 @@ export default function PasajdanalStore() {
           </div>
         )}
       </main>
+
+      {/* 2. Faz: Çıkış Niyeti (Exit-Intent) Kadir Akıllı Teklif Penceresi */}
+      {isExitOfferOpen && cart.length > 0 && (
+        <div
+          onClick={() => setIsExitOfferOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="bg-gradient-to-r from-slate-950 via-[#071D49] to-[#0057FF] text-white p-6 relative">
+              <button
+                onClick={() => setIsExitOfferOpen(false)}
+                className="p-1.5 rounded-full hover:bg-white/10 absolute top-4 right-4"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <span className="inline-flex items-center gap-1.5 bg-amber-400 text-slate-950 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full">
+                <Sparkles className="w-3 h-3" />
+                <span>KADİR SEPET KURTARMA FIRSATI</span>
+              </span>
+              <h2 className="text-xl font-black mt-2.5">
+                Sepetinizi Yarım Bırakmayın!
+              </h2>
+              <p className="text-xs text-blue-100 mt-1.5 leading-relaxed">
+                Sepetinizdeki {cartCount} ürün için size özel{" "}
+                <strong className="text-white">%10 ek indirim</strong> (`KADIR10`) tanımladım. İsterseniz tek tıkla uygulayıp avantajlı toplamla devam edebilirsiniz.
+              </p>
+            </div>
+
+            <div className="p-6 space-y-3">
+              <button
+                onClick={() => {
+                  if (10 > discountPercent) {
+                    setDiscountPercent(10);
+                    setDiscountCode("KADIR10");
+                  }
+                  setIsExitOfferOpen(false);
+                  setIsCartOpen(true);
+                  const msg =
+                    "Harika karar! Sepetinize yüzde 10 Kadir Kurtarma İndirimini uyguladım, şimdi avantajlı fiyatla tamamlayabilirsiniz.";
+                  setChatMessages((prev) => [
+                    ...prev,
+                    { role: "bot", text: msg },
+                  ]);
+                  speakText(msg, "energetic");
+                }}
+                className="w-full bg-[#0057FF] hover:bg-blue-700 text-white font-extrabold py-3.5 rounded-xl text-sm transition shadow-md flex items-center justify-center gap-2"
+              >
+                <Tag className="w-4 h-4" />
+                <span>%10 İndirimi Uygula & Sepete Dön</span>
+              </button>
+
+              <button
+                onClick={() => setIsExitOfferOpen(false)}
+                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl text-xs transition"
+              >
+                Şimdilik Teşekkürler, Göz Atmaya Devam Et
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 3. Faz: 15 Saniyelik Hızlı İhtiyaç Sihirbazı Modalı */}
       {isWizardOpen && (
