@@ -86,7 +86,7 @@ export default function PasajdanalStore() {
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir veya aşağıdan yazarak ürün özellikleri ve sipariş adımları hakkında bilgi alabilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir, istediğiniz ürünü doğrudan sepetinize ekletebilir ve sipariş adımlarında destek alabilirsiniz.",
     },
   ]);
 
@@ -104,7 +104,6 @@ export default function PasajdanalStore() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isThinking]);
 
-  // Dolgun Erkek Sesi ve "Pasajdanal" Doğru Telaffuz Motoru
   const speakText = (
     text: string,
     mood: "energetic" | "calm" | "warm" = "warm"
@@ -113,7 +112,6 @@ export default function PasajdanalStore() {
     window.speechSynthesis.cancel();
     if (!voiceEnabled) return;
 
-    // PASAJDANAL kelimesinin harf harf okunmasını engelle, akıcı kelime yap
     const speechFriendlyText = text
       .replace(/PASAJDANAL/gi, "Pasajdanal")
       .replace(/pasajdanal\.com/gi, "pasajdanal nokta kom")
@@ -124,7 +122,6 @@ export default function PasajdanalStore() {
     const utterance = new SpeechSynthesisUtterance(speechFriendlyText);
     utterance.lang = "tr-TR";
 
-    // Erkek sesleri öncelikli seç (Microsoft Ahmet, Tolga, Emre, Male vb.)
     const voices = window.speechSynthesis.getVoices();
     const trVoices = voices.filter((v) =>
       v.lang.toLowerCase().includes("tr")
@@ -158,7 +155,6 @@ export default function PasajdanalStore() {
       utterance.voice = maleTrVoice;
     }
 
-    // Dolgun ve kendine emin erkek ses perdesi (pitch) ve hız (rate)
     if (mood === "energetic") {
       utterance.rate = 1.03;
       utterance.pitch = 0.85;
@@ -219,6 +215,25 @@ export default function PasajdanalStore() {
     recognition.start();
   };
 
+  // Kadir'in Mağaza İçi Eylemlerini Çalıştır (Sepete Ekle, Sepeti Aç, Ödemeye Geç)
+  const executeAssistantAction = (action: any) => {
+    if (!action || !action.type) return;
+
+    if (action.type === "ADD_TO_CART" && Array.isArray(action.productIds)) {
+      action.productIds.forEach((pid: string) => {
+        const found = products.find((p) => String(p.id) === String(pid));
+        if (found) {
+          addToCart(found);
+        }
+      });
+    } else if (action.type === "OPEN_CART") {
+      setIsCartOpen(true);
+    } else if (action.type === "OPEN_CHECKOUT") {
+      setIsCartOpen(false);
+      setIsCheckoutOpen(true);
+    }
+  };
+
   async function sendAssistantMessage(textToSend: string) {
     const cleanText = textToSend.trim();
     if (!cleanText || isThinking) return;
@@ -248,6 +263,10 @@ export default function PasajdanalStore() {
 
       setChatMessages((prev) => [...prev, { role: "bot", text: reply }]);
       speakText(reply, mood);
+
+      if (data?.action) {
+        executeAssistantAction(data.action);
+      }
     } catch {
       const fallback =
         "Şu an bağlantıda kısa bir gecikme yaşanıyor. Lütfen tekrar deneyin.";
