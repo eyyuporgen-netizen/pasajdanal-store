@@ -461,7 +461,7 @@ export default function AdminDashboard() {
     const numericStock = Number(formStock) || 0;
     const cleanBarcode = formBarcode.trim();
 
-    // master_products tablosunda kesin bulunan standart alanlar
+    // master_products tablosunda bulunan güvenli alanlar
     const payload: Record<string, any> = {
       title: formTitle.trim(),
       product_name: formTitle.trim(),
@@ -472,7 +472,6 @@ export default function AdminDashboard() {
       stock: numericStock,
       stock_quantity: numericStock,
       image_url: formImageUrl.trim(),
-      description: formDescription.trim(),
     };
 
     try {
