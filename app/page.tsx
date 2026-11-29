@@ -27,6 +27,7 @@ import {
   VolumeX,
   Video,
   Tag,
+  Camera,
 } from "lucide-react";
 
 const supabase = createClient(
@@ -62,6 +63,13 @@ export default function PasajdanalStore() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
+  // Kadir'in Görsel & İhtiyaç Eşleştirici Vitrin Filtresi
+  const [aiMatchedIds, setAiMatchedIds] = useState<string[] | null>(null);
+  const [aiMatchLabel, setAiMatchLabel] = useState<string>(
+    "Kadir'in Sizin İçin Seçtikleri"
+  );
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
   // Kadir'in Fırsat Masası (Dinamik Pazarlık & İndirim State)
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [discountCode, setDiscountCode] = useState<string | null>(null);
@@ -88,11 +96,11 @@ export default function PasajdanalStore() {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const [chatMessages, setChatMessages] = useState<
-    { role: "bot" | "user"; text: string }[]
+    { role: "bot" | "user"; text: string; imagePreview?: string }[]
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir, istediğiniz ürünü doğrudan sepetinize ekletebilir ve size özel indirim teklifleri alabilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Aradığınız ürünün fotoğrafını yükleyebilir, sesli konuşabilir veya istediğiniz ürünü doğrudan sepetinize ekletebilirsiniz.",
     },
   ]);
 
@@ -179,7 +187,7 @@ export default function PasajdanalStore() {
     window.speechSynthesis.speak(utterance);
   };
 
-  // 2. ÖZELLİK: Kararsız Müşteriyi 15 Saniyede Yakalayan Kadir'in Fırsat Masası
+  // Kararsız Müşteriyi 15 Saniyede Yakalayan Kadir'in Fırsat Masası
   useEffect(() => {
     if (!selectedProduct) return;
     if (discountPercent > 0) return;
@@ -244,6 +252,27 @@ export default function PasajdanalStore() {
     recognition.start();
   };
 
+  // Görsel Yükleme ("Bana Bunu Bul")
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      const base64Part = dataUrl.split(",")[1];
+      setIsChatOpen(true);
+      sendAssistantMessage(
+        "Bu görseldeki ürüne benzer mağazanızda neler var?",
+        base64Part,
+        file.type || "image/jpeg",
+        dataUrl
+      );
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
   // Kadir'in Mağaza İçi Eylemlerini Çalıştır
   const executeAssistantAction = (action: any) => {
     if (!action || !action.type) return;
@@ -268,16 +297,35 @@ export default function PasajdanalStore() {
       if (cart.length > 0) {
         setIsCartOpen(true);
       }
+    } else if (
+      action.type === "FILTER_PRODUCTS" &&
+      Array.isArray(action.productIds) &&
+      action.productIds.length > 0
+    ) {
+      setAiMatchedIds(action.productIds.map(String));
+      setAiMatchLabel(action.label || "Kadir'in Sizin İçin Seçtikleri");
+      setSelectedCategory("Tümü");
+      setSearchQuery("");
+      document.getElementById("vitrin")?.scrollIntoView({ behavior: "smooth" });
     }
   };
 
-  async function sendAssistantMessage(textToSend: string) {
+  async function sendAssistantMessage(
+    textToSend: string,
+    imageBase64?: string,
+    imageMimeType?: string,
+    imagePreview?: string
+  ) {
     const cleanText = textToSend.trim();
-    if (!cleanText || isThinking) return;
+    if ((!cleanText && !imageBase64) || isThinking) return;
 
     const updatedHistory = [
       ...chatMessages,
-      { role: "user" as const, text: cleanText },
+      {
+        role: "user" as const,
+        text: cleanText || "Görsel ile ürün arıyorum",
+        imagePreview,
+      },
     ];
     setChatMessages(updatedHistory);
     setChatInput("");
@@ -289,7 +337,10 @@ export default function PasajdanalStore() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: cleanText,
-          history: updatedHistory.slice(-6),
+          history: updatedHistory.slice(-6).map((m) => ({
+            role: m.role,
+            text: m.text,
+          })),
           activeProduct: selectedProduct
             ? {
                 id: selectedProduct.id,
@@ -297,6 +348,8 @@ export default function PasajdanalStore() {
                 price: selectedProduct.price,
               }
             : null,
+          imageBase64,
+          imageMimeType,
         }),
       });
       const data = await res.json();
@@ -396,6 +449,13 @@ export default function PasajdanalStore() {
   }, [products]);
 
   const filteredProducts = useMemo(() => {
+    if (aiMatchedIds && aiMatchedIds.length > 0) {
+      const matched = products.filter((p) =>
+        aiMatchedIds.includes(String(p.id))
+      );
+      if (matched.length > 0) return matched;
+    }
+
     const filtered = products.filter((p) => {
       const matchesCat =
         selectedCategory === "Tümü" || p.category === selectedCategory;
@@ -414,7 +474,7 @@ export default function PasajdanalStore() {
       return [...filtered].sort((a, b) => b.price - a.price);
     }
     return filtered;
-  }, [products, selectedCategory, searchQuery, sortBy]);
+  }, [products, selectedCategory, searchQuery, sortBy, aiMatchedIds]);
 
   const addToCart = (product: Product) => {
     setCart((prev) => {
@@ -511,6 +571,15 @@ export default function PasajdanalStore() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans antialiased selection:bg-[#0057FF] selection:text-white">
+      {/* Gizli Görsel Yükleme Inputu */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleImageUpload}
+        className="hidden"
+      />
+
       {/* Üst Bilgilendirme Şeridi */}
       <div className="bg-slate-950 text-slate-200 text-[11px] sm:text-xs py-2.5 px-4 border-b border-white/10">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
@@ -541,13 +610,14 @@ export default function PasajdanalStore() {
 
       {/* Global Marka Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-3 sm:gap-6">
           <a
             href="/"
             onClick={(e) => {
               e.preventDefault();
               setSelectedCategory("Tümü");
               setSearchQuery("");
+              setAiMatchedIds(null);
             }}
             className="flex items-center gap-2.5 shrink-0 group"
           >
@@ -559,23 +629,34 @@ export default function PasajdanalStore() {
             </span>
           </a>
 
-          <div className="flex-1 max-w-2xl relative">
+          <div className="flex-1 max-w-2xl relative flex items-center">
             <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Ürün, kategori veya barkod ara..."
-              className="w-full bg-slate-100/90 hover:bg-slate-100 focus:bg-white text-slate-900 placeholder-slate-400 rounded-full py-2.5 pl-11 pr-10 text-sm border border-transparent focus:border-[#0057FF] focus:ring-4 focus:ring-blue-500/10 transition outline-none"
+              onChange={(e) => {
+                setAiMatchedIds(null);
+                setSearchQuery(e.target.value);
+              }}
+              placeholder="Ürün, kategori ara veya sağdaki kamera ile fotoğraf yükle..."
+              className="w-full bg-slate-100/90 hover:bg-slate-100 focus:bg-white text-slate-900 placeholder-slate-400 rounded-full py-2.5 pl-11 pr-20 text-sm border border-transparent focus:border-[#0057FF] focus:ring-4 focus:ring-blue-500/10 transition outline-none"
             />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery("")}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                className="absolute right-11 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              title="Fotoğraf Yükleyerek Ürün Bul (Bana Bunu Bul)"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white hover:bg-[#0057FF] text-slate-600 hover:text-white border border-slate-200 flex items-center justify-center transition shadow-2xs"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
           </div>
 
           <button
@@ -595,11 +676,14 @@ export default function PasajdanalStore() {
           <nav className="border-t border-slate-100 bg-white">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 overflow-x-auto py-2.5">
               {categoryStats.map((cat) => {
-                const active = selectedCategory === cat.name;
+                const active = !aiMatchedIds && selectedCategory === cat.name;
                 return (
                   <button
                     key={cat.name}
-                    onClick={() => setSelectedCategory(cat.name)}
+                    onClick={() => {
+                      setAiMatchedIds(null);
+                      setSelectedCategory(cat.name);
+                    }}
                     className={`px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition flex items-center gap-1.5 ${
                       active
                         ? "bg-[#0057FF] text-white shadow-xs"
@@ -652,7 +736,7 @@ export default function PasajdanalStore() {
       )}
 
       {/* Dünya Markası Hero Banner */}
-      {selectedCategory === "Tümü" && !searchQuery && (
+      {selectedCategory === "Tümü" && !searchQuery && !aiMatchedIds && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8">
           <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-[#051937] to-[#0057FF] text-white p-8 sm:p-12 lg:p-16 shadow-xl">
             <div className="relative z-10 max-w-2xl">
@@ -665,7 +749,7 @@ export default function PasajdanalStore() {
                 <span className="text-blue-300">PASAJDANAL</span> Güvencesiyle.
               </h1>
               <p className="text-slate-300 text-sm sm:text-base mt-4 leading-relaxed max-w-xl">
-                Yüksek kalite standartlarında seçilmiş ürünleri üretici ve ana dağıtıcı avantajıyla keşfedin. Aynı gün hızlı kargo ve güvenli ödeme deneyimi.
+                Yüksek kalite standartlarında seçilmiş ürünleri üretici ve ana dağıtıcı avantajıyla keşfedin. Fotoğraf yükleyerek aradığınız ürünü saniyeler içinde bulun.
               </p>
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <a
@@ -676,14 +760,11 @@ export default function PasajdanalStore() {
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <button
-                  onClick={() => {
-                    setIsChatOpen(true);
-                    speakText(chatMessages[0].text, "energetic");
-                  }}
+                  onClick={() => imageInputRef.current?.click()}
                   className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold px-6 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2"
                 >
-                  <Video className="w-4 h-4 text-blue-300" />
-                  <span>Görüntülü & Sesli Danışman</span>
+                  <Camera className="w-4 h-4 text-blue-300" />
+                  <span>Fotoğrafla Ürün Bul</span>
                 </button>
               </div>
             </div>
@@ -765,15 +846,31 @@ export default function PasajdanalStore() {
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-[#0057FF]" />
               <span className="text-xs font-bold uppercase tracking-wider text-[#0057FF]">
-                PASAJDANAL KATALOG
+                {aiMatchedIds
+                  ? "AKILLI GÖRSEL & İHTİYAÇ EŞLEŞMESİ"
+                  : "PASAJDANAL KATALOG"}
               </span>
             </div>
-            <h2 className="text-xl sm:text-2xl font-black text-slate-950 mt-0.5">
-              {selectedCategory === "Tümü" ? "Tüm Ürünler" : selectedCategory}{" "}
-              <span className="text-sm font-medium text-slate-400">
-                ({filteredProducts.length} ürün)
-              </span>
-            </h2>
+            <div className="flex items-center gap-3 mt-0.5">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-950">
+                {aiMatchedIds
+                  ? aiMatchLabel
+                  : selectedCategory === "Tümü"
+                  ? "Tüm Ürünler"
+                  : selectedCategory}{" "}
+                <span className="text-sm font-medium text-slate-400">
+                  ({filteredProducts.length} ürün)
+                </span>
+              </h2>
+              {aiMatchedIds && (
+                <button
+                  onClick={() => setAiMatchedIds(null)}
+                  className="text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-800 px-3 py-1 rounded-full transition"
+                >
+                  Tüm Vitrini Göster
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -822,11 +919,12 @@ export default function PasajdanalStore() {
                 ? "Görselleri tamamlanan ürünler otomatik olarak burada listelenecektir."
                 : "Farklı bir anahtar kelime deneyebilir veya tüm kategorilere geri dönebilirsiniz."}
             </p>
-            {(searchQuery || selectedCategory !== "Tümü") && (
+            {(searchQuery || selectedCategory !== "Tümü" || aiMatchedIds) && (
               <button
                 onClick={() => {
                   setSearchQuery("");
                   setSelectedCategory("Tümü");
+                  setAiMatchedIds(null);
                 }}
                 className="mt-5 bg-[#0057FF] text-white font-bold px-5 py-2.5 rounded-full text-xs sm:text-sm"
               >
@@ -1130,7 +1228,9 @@ export default function PasajdanalStore() {
                       </span>
                     </div>
                     <div className="flex justify-between items-center text-xs font-bold text-emerald-600">
-                      <span>Kadir Özel İndirimi ({discountCode} • %{discountPercent})</span>
+                      <span>
+                        Kadir Özel İndirimi ({discountCode} • %{discountPercent})
+                      </span>
                       <span>
                         -
                         {discountAmount.toLocaleString("tr-TR", {
@@ -1354,11 +1454,11 @@ export default function PasajdanalStore() {
                     </div>
                   ) : isThinking ? (
                     <span className="text-[11px] text-blue-200 animate-pulse">
-                      Katalog ve teknik bilgiler kontrol ediliyor...
+                      Görsel ve katalog analiz ediliyor...
                     </span>
                   ) : (
                     <span className="text-[11px] text-slate-300">
-                      Sesli konuşmak için mikrofona basın veya yazın
+                      Fotoğraf yükleyin, mikrofona basın veya yazın
                     </span>
                   )}
                 </div>
@@ -1375,6 +1475,13 @@ export default function PasajdanalStore() {
                       : "bg-white border border-slate-200/80 text-slate-800 shadow-2xs"
                   }`}
                 >
+                  {m.imagePreview && (
+                    <img
+                      src={m.imagePreview}
+                      alt="Yüklenen görsel"
+                      className="w-full max-h-32 object-cover rounded-xl mb-2 border border-white/20"
+                    />
+                  )}
                   {m.text}
                 </div>
               ))}
@@ -1383,8 +1490,17 @@ export default function PasajdanalStore() {
 
             <form
               onSubmit={handleChatSend}
-              className="p-2.5 border-t border-slate-100 bg-white flex items-center gap-2"
+              className="p-2.5 border-t border-slate-100 bg-white flex items-center gap-1.5"
             >
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                title="Görsel Yükleyerek Ara"
+                className="p-2.5 rounded-full bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-[#0057FF] transition shrink-0"
+              >
+                <Camera className="w-4 h-4" />
+              </button>
+
               <button
                 type="button"
                 onClick={toggleListening}
@@ -1408,7 +1524,7 @@ export default function PasajdanalStore() {
                 placeholder={
                   isListening ? "Dinleniyor..." : "Mesajınızı yazın..."
                 }
-                className="flex-1 text-xs px-3.5 py-2.5 bg-slate-100 rounded-full focus:bg-white focus:ring-2 focus:ring-[#0057FF]/20 outline-none"
+                className="flex-1 min-w-0 text-xs px-3 py-2.5 bg-slate-100 rounded-full focus:bg-white focus:ring-2 focus:ring-[#0057FF]/20 outline-none"
               />
 
               <button
@@ -1476,6 +1592,7 @@ export default function PasajdanalStore() {
                   <li key={c.name}>
                     <button
                       onClick={() => {
+                        setAiMatchedIds(null);
                         setSelectedCategory(c.name);
                         window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
