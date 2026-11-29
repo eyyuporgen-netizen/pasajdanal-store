@@ -30,6 +30,8 @@ import {
   RefreshCw,
   Box,
   Smartphone,
+  Wand2,
+  ShieldCheck,
 } from "lucide-react";
 
 const supabaseUrl =
@@ -43,6 +45,7 @@ interface Product {
   title: string;
   barcode: string;
   price: number;
+  comparePrice?: number;
   stock: number;
   image_url: string;
   category: string;
@@ -75,6 +78,14 @@ export default function PasajdanalStore() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+
+  // 3. Faz: 15 Saniyelik Hızlı İhtiyaç Sihirbazı
+  const [isWizardOpen, setIsWizardOpen] = useState(false);
+  const [wizardGoal, setWizardGoal] = useState<string>("Tümü");
+  const [wizardBudget, setWizardBudget] = useState<
+    "all" | "under500" | "500to1500" | "over1500"
+  >("all");
+  const [wizardPrefersSub, setWizardPrefersSub] = useState<boolean>(false);
 
   // 3D Hologram & Piramit Modu
   const [isHologramMode, setIsHologramMode] = useState(false);
@@ -131,9 +142,29 @@ export default function PasajdanalStore() {
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Ürünleri 3D Hologram projeksiyonuyla inceleyebilir, düzenli kullandığınız ürünleri aylık aboneliğe alarak yüzde 12 indirim kazanabilir veya sesli sipariş verebilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Ürünleri 3D Hologram projeksiyonuyla inceleyebilir, 15 saniyelik ihtiyaç sihirbazıyla size en uygun ürünü bulabilir veya düzenli gönderimde %12 indirim kazanabilirsiniz.",
     },
   ]);
+
+  const logDemandEvent = async (
+    eventType: string,
+    queryText: string,
+    matchedCount = 0
+  ) => {
+    const clean = queryText.trim();
+    if (!clean) return;
+    try {
+      await supabase.from("store_demand_logs").insert([
+        {
+          event_type: eventType,
+          query_text: clean.slice(0, 200),
+          matched_count: matchedCount,
+        },
+      ]);
+    } catch {
+      // Log tablosu yoksa sessizce geç
+    }
+  };
 
   useEffect(() => {
     fetchProducts();
@@ -451,6 +482,8 @@ export default function PasajdanalStore() {
     const cleanText = textToSend.trim();
     if ((!cleanText && !imageBase64) || isThinking) return;
 
+    logDemandEvent("kadir_chat", cleanText || "Görsel arama", 1);
+
     const updatedHistory = [
       ...chatMessages,
       {
@@ -530,6 +563,9 @@ export default function PasajdanalStore() {
           const rawPrice = Number(
             row.sale_price ?? row.price ?? row.cost_price ?? 0
           );
+          const rawCompare = Number(
+            row.compare_at_price ?? row.market_price ?? row.list_price ?? 0
+          );
           const cleanStock = Number(
             row.stock ?? row.stock_quantity ?? row.quantity ?? 0
           );
@@ -550,6 +586,7 @@ export default function PasajdanalStore() {
               ""
             ).trim(),
             price: rawPrice > 0 ? rawPrice : 0,
+            comparePrice: rawCompare > rawPrice ? rawCompare : undefined,
             stock: isNaN(cleanStock) ? 0 : cleanStock,
             image_url: cleanImage,
             category:
@@ -580,6 +617,22 @@ export default function PasajdanalStore() {
 
     return [{ name: "Tümü", count: products.length }, ...list];
   }, [products]);
+
+  const wizardRecommendations = useMemo(() => {
+    return products
+      .filter((p) => p.price > 0)
+      .filter((p) => {
+        if (wizardGoal !== "Tümü" && p.category !== wizardGoal) {
+          return false;
+        }
+        if (wizardBudget === "under500") return p.price <= 500;
+        if (wizardBudget === "500to1500")
+          return p.price > 500 && p.price <= 1500;
+        if (wizardBudget === "over1500") return p.price > 1500;
+        return true;
+      })
+      .slice(0, 4);
+  }, [products, wizardGoal, wizardBudget]);
 
   const filteredProducts = useMemo(() => {
     if (aiMatchedIds && aiMatchedIds.length > 0) {
@@ -909,8 +962,17 @@ export default function PasajdanalStore() {
               type="text"
               value={searchQuery}
               onChange={(e) => {
+                const val = e.target.value;
                 setAiMatchedIds(null);
-                setSearchQuery(e.target.value);
+                setSearchQuery(val);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && searchQuery.trim()) {
+                  const matchCount = products.filter((p) =>
+                    p.title.toLowerCase().includes(searchQuery.toLowerCase())
+                  ).length;
+                  logDemandEvent("search", searchQuery, matchCount);
+                }
               }}
               placeholder="Ürün, kategori ara veya sağdaki kamera ile fotoğraf yükle..."
               className="w-full bg-slate-100/90 hover:bg-slate-100 focus:bg-white text-slate-900 placeholder-slate-400 rounded-full py-2.5 pl-11 pr-20 text-sm border border-transparent focus:border-[#0057FF] focus:ring-4 focus:ring-blue-500/10 transition outline-none"
@@ -956,6 +1018,7 @@ export default function PasajdanalStore() {
                     onClick={() => {
                       setAiMatchedIds(null);
                       setSelectedCategory(cat.name);
+                      logDemandEvent("category_filter", cat.name, cat.count);
                     }}
                     className={`px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition flex items-center gap-1.5 ${
                       active
@@ -1026,7 +1089,7 @@ export default function PasajdanalStore() {
                 <span className="text-blue-300">PASAJDANAL</span> Güvencesiyle.
               </h1>
               <p className="text-slate-300 text-sm sm:text-base mt-4 leading-relaxed max-w-xl">
-                Ürünleri 3D Hologram sahnesinde detaylıca inceleyin; düzenli kullandığınız ürünlerde aylık otomatik gönderim aboneliğiyle her teslimatta %12 indirim kazanın.
+                Ürünleri 3D Hologram sahnesinde detaylıca inceleyin; 15 saniyelik ihtiyaç sihirbazıyla size en uygun ürünü bulun veya aylık abonelikle %12 indirim kazanın.
               </p>
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <a
@@ -1037,8 +1100,15 @@ export default function PasajdanalStore() {
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <button
+                  onClick={() => setIsWizardOpen(true)}
+                  className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold px-5 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2 shadow-md"
+                >
+                  <Wand2 className="w-4 h-4" />
+                  <span>Kararsızım, Bana Seç</span>
+                </button>
+                <button
                   onClick={() => setIsBundleOpen(true)}
-                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold px-6 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2 shadow-md"
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold px-5 py-3.5 rounded-full text-sm transition inline-flex items-center gap-2 shadow-md"
                 >
                   <Gift className="w-4 h-4" />
                   <span>Kendi Setini Yap & Kazan</span>
@@ -1140,13 +1210,22 @@ export default function PasajdanalStore() {
                 </h3>
               </div>
             </div>
-            <button
-              onClick={() => setIsBundleOpen(true)}
-              className="bg-white hover:bg-emerald-50 text-slate-950 font-extrabold px-5 py-2.5 rounded-full text-xs sm:text-sm transition shrink-0 flex items-center gap-2 shadow-sm"
-            >
-              <span>Setimi Oluştur</span>
-              <ArrowRight className="w-4 h-4 text-[#0057FF]" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => setIsWizardOpen(true)}
+                className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold px-4 py-2.5 rounded-full text-xs transition flex items-center gap-1.5"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>15 Sn Sihirbaz</span>
+              </button>
+              <button
+                onClick={() => setIsBundleOpen(true)}
+                className="bg-white hover:bg-emerald-50 text-slate-950 font-extrabold px-5 py-2.5 rounded-full text-xs sm:text-sm transition flex items-center gap-2 shadow-sm"
+              >
+                <span>Setimi Oluştur</span>
+                <ArrowRight className="w-4 h-4 text-[#0057FF]" />
+              </button>
+            </div>
           </div>
         </section>
       )}
@@ -1246,6 +1325,15 @@ export default function PasajdanalStore() {
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
             {filteredProducts.map((product) => {
               const outOfStock = product.stock <= 0;
+              const savingsAmount =
+                product.comparePrice && product.comparePrice > product.price
+                  ? product.comparePrice - product.price
+                  : 0;
+              const savingsPct =
+                savingsAmount > 0 && product.comparePrice
+                  ? Math.round((savingsAmount / product.comparePrice) * 100)
+                  : 0;
+
               return (
                 <article
                   key={product.id}
@@ -1272,6 +1360,12 @@ export default function PasajdanalStore() {
                         <span>3D Holo</span>
                       </button>
 
+                      {savingsPct > 0 ? (
+                        <span className="absolute top-3 left-3 bg-emerald-600 text-white text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-2xs">
+                          %{savingsPct} AVANTAJ
+                        </span>
+                      ) : null}
+
                       {outOfStock ? (
                         <span className="absolute bottom-3 left-3 bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
                           Stok Yenileniyor (Ön Sipariş)
@@ -1284,9 +1378,15 @@ export default function PasajdanalStore() {
                     </div>
 
                     <div className="p-4 pb-2">
-                      <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#0057FF] bg-blue-50/80 px-2.5 py-0.5 rounded-md mb-2">
-                        {product.category}
-                      </span>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#0057FF] bg-blue-50/80 px-2.5 py-0.5 rounded-md">
+                          {product.category}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+                          <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                          <span>Resmi Mağaza</span>
+                        </span>
+                      </div>
                       <h3
                         onClick={() => setSelectedProduct(product)}
                         className="font-bold text-slate-900 text-xs sm:text-sm line-clamp-2 min-h-[2.5rem] cursor-pointer hover:text-[#0057FF] transition-colors leading-snug"
@@ -1297,8 +1397,18 @@ export default function PasajdanalStore() {
                   </div>
 
                   <div className="p-4 pt-2">
-                    <div className="flex items-baseline justify-between mb-3">
+                    <div className="flex items-baseline justify-between mb-1">
                       <div>
+                        {product.comparePrice &&
+                        product.comparePrice > product.price ? (
+                          <span className="block text-[11px] line-through text-slate-400">
+                            {product.comparePrice.toLocaleString("tr-TR", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}{" "}
+                            ₺
+                          </span>
+                        ) : null}
                         <span className="text-lg sm:text-xl font-black text-slate-950 tracking-tight">
                           {product.price > 0
                             ? `${product.price.toLocaleString("tr-TR", {
@@ -1320,7 +1430,14 @@ export default function PasajdanalStore() {
                         </span>
                       )}
                     </div>
-                    <div className="grid grid-cols-1 gap-1.5">
+
+                    {savingsAmount > 0 && (
+                      <p className="text-[10px] font-bold text-emerald-700 mb-2.5">
+                        Aracısız doğrudan alımda {savingsAmount.toFixed(2)} ₺ net kazanç
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-1.5 mt-2">
                       <button
                         onClick={() =>
                           product.price > 0
@@ -1358,6 +1475,145 @@ export default function PasajdanalStore() {
           </div>
         )}
       </main>
+
+      {/* 3. Faz: 15 Saniyelik Hızlı İhtiyaç Sihirbazı Modalı */}
+      {isWizardOpen && (
+        <div
+          onClick={() => setIsWizardOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="px-6 py-4 bg-gradient-to-r from-slate-950 via-[#071D49] to-[#0057FF] text-white flex justify-between items-center">
+              <div className="flex items-center gap-2.5">
+                <Wand2 className="w-5 h-5 text-amber-300" />
+                <div>
+                  <h2 className="text-base sm:text-lg font-black">
+                    15 Saniyelik Hızlı İhtiyaç Sihirbazı
+                  </h2>
+                  <p className="text-[11px] text-blue-100">
+                    İhtiyacınızı ve bütçenizi seçin, size en uygun ürünleri anında listeleyelim.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsWizardOpen(false)}
+                className="p-1.5 rounded-full hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 border-b border-slate-100 bg-slate-50 space-y-4">
+              <div>
+                <p className="text-xs font-black text-slate-800 mb-2">
+                  1. Hangi Kategori / İhtiyaç Alanı?
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {categoryStats.slice(0, 6).map((cat) => (
+                    <button
+                      key={cat.name}
+                      onClick={() => setWizardGoal(cat.name)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${
+                        wizardGoal === cat.name
+                          ? "bg-[#0057FF] text-white shadow-xs"
+                          : "bg-white border border-slate-200 text-slate-700 hover:border-blue-300"
+                      }`}
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs font-black text-slate-800 mb-2">
+                    2. Bütçe Aralığınız
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: "all", label: "Tümü" },
+                      { id: "under500", label: "500 ₺ ve Altı" },
+                      { id: "500to1500", label: "500 ₺ – 1.500 ₺" },
+                      { id: "over1500", label: "1.500 ₺ Üzeri" },
+                    ].map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => setWizardBudget(b.id as any)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
+                          wizardBudget === b.id
+                            ? "bg-slate-950 text-white"
+                            : "bg-white border border-slate-200 text-slate-700 hover:border-slate-300"
+                        }`}
+                      >
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={wizardPrefersSub}
+                    onChange={(e) => setWizardPrefersSub(e.target.checked)}
+                    className="rounded accent-emerald-600"
+                  />
+                  <span>%12 Abonelik İndirimi ile Ekle</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {wizardRecommendations.length === 0 ? (
+                <div className="col-span-2 text-center py-8 text-xs text-slate-500">
+                  Bu kriterlere uyan ürün bulunamadı. Bütçe veya kategori seçimini genişletebilirsiniz.
+                </div>
+              ) : (
+                wizardRecommendations.map((prod) => {
+                  const displayPrice = wizardPrefersSub
+                    ? prod.price * 0.88
+                    : prod.price;
+                  return (
+                    <div
+                      key={prod.id}
+                      className="border border-slate-200 rounded-2xl p-3.5 flex items-center gap-3.5 bg-white hover:border-blue-300 transition"
+                    >
+                      <img
+                        src={prod.image_url}
+                        alt={prod.title}
+                        className="w-16 h-16 object-contain bg-white border border-slate-100 rounded-xl p-1 shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-bold text-slate-900 line-clamp-2">
+                          {prod.title}
+                        </p>
+                        <p className="text-sm font-black text-[#0057FF] mt-1">
+                          {displayPrice.toFixed(2)} ₺
+                        </p>
+                        <button
+                          onClick={() => {
+                            addToCart(prod, wizardPrefersSub, 30);
+                            setIsWizardOpen(false);
+                          }}
+                          className="mt-2 bg-slate-950 hover:bg-[#0057FF] text-white text-[11px] font-bold px-3.5 py-1.5 rounded-lg transition"
+                        >
+                          {wizardPrefersSub
+                            ? "Abone Olarak Ekle"
+                            : "Sepete Ekle"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {isBundleOpen && (
         <div
@@ -1656,8 +1912,16 @@ export default function PasajdanalStore() {
                   <h2 className="text-xl sm:text-2xl font-black text-slate-950 leading-snug">
                     {selectedProduct.title}
                   </h2>
+
+                  <div className="mt-2.5 inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-1 rounded-full text-[11px] font-bold">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>
+                      PASAJDANAL Resmi Mağaza Güvencesi • Aracısız Doğrudan Gönderim
+                    </span>
+                  </div>
+
                   {selectedProduct.barcode && (
-                    <p className="text-xs text-slate-400 mt-1 font-mono">
+                    <p className="text-xs text-slate-400 mt-2 font-mono">
                       Ürün Kodu: {selectedProduct.barcode}
                     </p>
                   )}
