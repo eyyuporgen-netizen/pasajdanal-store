@@ -86,18 +86,25 @@ export default function PasajdanalStore() {
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir veya aşağıdan yazarak ürün ve siparişleriniz hakkında bilgi alabilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir veya aşağıdan yazarak ürün özellikleri ve sipariş adımları hakkında bilgi alabilirsiniz.",
     },
   ]);
 
   useEffect(() => {
     fetchProducts();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => {
+        window.speechSynthesis.getVoices();
+      };
+    }
   }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isThinking]);
 
+  // Dolgun Erkek Sesi ve "Pasajdanal" Doğru Telaffuz Motoru
   const speakText = (
     text: string,
     mood: "energetic" | "calm" | "warm" = "warm"
@@ -106,26 +113,62 @@ export default function PasajdanalStore() {
     window.speechSynthesis.cancel();
     if (!voiceEnabled) return;
 
-    const utterance = new SpeechSynthesisUtterance(text);
+    // PASAJDANAL kelimesinin harf harf okunmasını engelle, akıcı kelime yap
+    const speechFriendlyText = text
+      .replace(/PASAJDANAL/gi, "Pasajdanal")
+      .replace(/pasajdanal\.com/gi, "pasajdanal nokta kom")
+      .replace(/₺/g, " Türk Lirası")
+      .replace(/\bTL\b/g, "Türk Lirası")
+      .replace(/[*#_`]/g, "");
+
+    const utterance = new SpeechSynthesisUtterance(speechFriendlyText);
     utterance.lang = "tr-TR";
 
-    // Müşterinin sorusuna göre dinamik ses tonu ve konuşma hızı
-    if (mood === "energetic") {
-      utterance.rate = 1.06;
-      utterance.pitch = 1.04;
-    } else if (mood === "calm") {
-      utterance.rate = 0.95;
-      utterance.pitch = 0.92;
-    } else {
-      utterance.rate = 1.01;
-      utterance.pitch = 0.98;
-    }
-
+    // Erkek sesleri öncelikli seç (Microsoft Ahmet, Tolga, Emre, Male vb.)
     const voices = window.speechSynthesis.getVoices();
-    const trVoice = voices.find((v) =>
+    const trVoices = voices.filter((v) =>
       v.lang.toLowerCase().includes("tr")
     );
-    if (trVoice) utterance.voice = trVoice;
+
+    const preferredMaleKeywords = [
+      "ahmet",
+      "tolga",
+      "emre",
+      "mehmet",
+      "cem",
+      "can",
+      "male",
+      "erkek",
+      "man",
+    ];
+
+    const maleTrVoice =
+      trVoices.find((v) =>
+        preferredMaleKeywords.some((kw) => v.name.toLowerCase().includes(kw))
+      ) ||
+      trVoices.find(
+        (v) =>
+          !["emel", "yelda", "seda", "ayse", "female", "woman"].some((f) =>
+            v.name.toLowerCase().includes(f)
+          )
+      ) ||
+      trVoices[0];
+
+    if (maleTrVoice) {
+      utterance.voice = maleTrVoice;
+    }
+
+    // Dolgun ve kendine emin erkek ses perdesi (pitch) ve hız (rate)
+    if (mood === "energetic") {
+      utterance.rate = 1.03;
+      utterance.pitch = 0.85;
+    } else if (mood === "calm") {
+      utterance.rate = 0.96;
+      utterance.pitch = 0.80;
+    } else {
+      utterance.rate = 1.0;
+      utterance.pitch = 0.82;
+    }
 
     utterance.onstart = () => setIsSpeaking(true);
     utterance.onend = () => setIsSpeaking(false);
@@ -1168,7 +1211,7 @@ export default function PasajdanalStore() {
                     </div>
                   ) : isThinking ? (
                     <span className="text-[11px] text-blue-200 animate-pulse">
-                      Katalog kontrol ediliyor...
+                      Katalog ve teknik bilgiler kontrol ediliyor...
                     </span>
                   ) : (
                     <span className="text-[11px] text-slate-300">
