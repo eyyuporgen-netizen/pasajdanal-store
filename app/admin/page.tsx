@@ -354,7 +354,6 @@ export default function AdminDashboard() {
     setBulkImporting(true);
     try {
       const rows = parsedBulkItems.map((item) => ({
-        title: item.title,
         product_name: item.title,
         barcode: item.barcode,
         category: item.category,
@@ -460,7 +459,6 @@ export default function AdminDashboard() {
     const cleanBarcode = formBarcode.trim();
 
     const payload: Record<string, any> = {
-      title: formTitle.trim(),
       product_name: formTitle.trim(),
       barcode: cleanBarcode,
       category: formCategory.trim() || "Öne Çıkanlar",
