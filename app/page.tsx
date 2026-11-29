@@ -26,6 +26,7 @@ import {
   Volume2,
   VolumeX,
   Video,
+  Tag,
 } from "lucide-react";
 
 const supabase = createClient(
@@ -61,6 +62,11 @@ export default function PasajdanalStore() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
+  // Kadir'in Fırsat Masası (Dinamik Pazarlık & İndirim State)
+  const [discountPercent, setDiscountPercent] = useState<number>(0);
+  const [discountCode, setDiscountCode] = useState<string | null>(null);
+  const offeredProductsRef = useRef<Set<string | number>>(new Set());
+
   // Sipariş Formu State
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -86,7 +92,7 @@ export default function PasajdanalStore() {
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir, istediğiniz ürünü doğrudan sepetinize ekletebilir ve sipariş adımlarında destek alabilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Benimle sesli konuşabilir, istediğiniz ürünü doğrudan sepetinize ekletebilir ve size özel indirim teklifleri alabilirsiniz.",
     },
   ]);
 
@@ -173,6 +179,29 @@ export default function PasajdanalStore() {
     window.speechSynthesis.speak(utterance);
   };
 
+  // 2. ÖZELLİK: Kararsız Müşteriyi 15 Saniyede Yakalayan Kadir'in Fırsat Masası
+  useEffect(() => {
+    if (!selectedProduct) return;
+    if (discountPercent > 0) return;
+    if (offeredProductsRef.current.has(selectedProduct.id)) return;
+
+    const timer = setTimeout(() => {
+      offeredProductsRef.current.add(selectedProduct.id);
+      setDiscountPercent(7);
+      setDiscountCode("KADIR7");
+
+      const offerMessage = `${selectedProduct.title} ürününü incelediğinizi gördüm. Kararsız kaldıysanız size özel yüzde 7 Kadir Fırsat İndirimini tanımladım! Hemen sepete eklerseniz indirim otomatik uygulanacak.`;
+      setChatMessages((prev) => [
+        ...prev,
+        { role: "bot", text: offerMessage },
+      ]);
+      setIsChatOpen(true);
+      speakText(offerMessage, "energetic");
+    }, 15000);
+
+    return () => clearTimeout(timer);
+  }, [selectedProduct, discountPercent]);
+
   const toggleListening = () => {
     if (typeof window === "undefined") return;
     const SpeechRecognition =
@@ -215,7 +244,7 @@ export default function PasajdanalStore() {
     recognition.start();
   };
 
-  // Kadir'in Mağaza İçi Eylemlerini Çalıştır (Sepete Ekle, Sepeti Aç, Ödemeye Geç)
+  // Kadir'in Mağaza İçi Eylemlerini Çalıştır
   const executeAssistantAction = (action: any) => {
     if (!action || !action.type) return;
 
@@ -231,6 +260,14 @@ export default function PasajdanalStore() {
     } else if (action.type === "OPEN_CHECKOUT") {
       setIsCartOpen(false);
       setIsCheckoutOpen(true);
+    } else if (action.type === "APPLY_DISCOUNT") {
+      const pct = Number(action.percent || 7);
+      const code = action.code || "KADIR7";
+      setDiscountPercent(pct);
+      setDiscountCode(code);
+      if (cart.length > 0) {
+        setIsCartOpen(true);
+      }
     }
   };
 
@@ -253,6 +290,13 @@ export default function PasajdanalStore() {
         body: JSON.stringify({
           message: cleanText,
           history: updatedHistory.slice(-6),
+          activeProduct: selectedProduct
+            ? {
+                id: selectedProduct.id,
+                title: selectedProduct.title,
+                price: selectedProduct.price,
+              }
+            : null,
         }),
       });
       const data = await res.json();
@@ -399,12 +443,21 @@ export default function PasajdanalStore() {
     );
   };
 
-  const cartTotal = useMemo(() => {
+  const cartSubtotal = useMemo(() => {
     return cart.reduce(
       (sum, item) => sum + Number(item.product.price || 0) * item.quantity,
       0
     );
   }, [cart]);
+
+  const discountAmount = useMemo(() => {
+    if (discountPercent <= 0) return 0;
+    return (cartSubtotal * discountPercent) / 100;
+  }, [cartSubtotal, discountPercent]);
+
+  const cartTotal = useMemo(() => {
+    return Math.max(0, cartSubtotal - discountAmount);
+  }, [cartSubtotal, discountAmount]);
 
   const cartCount = useMemo(() => {
     return cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -432,13 +485,14 @@ export default function PasajdanalStore() {
         city,
         shipping_address: address,
         payment_method: paymentMethod,
-        total_amount: cartTotal,
+        total_amount: Number(cartTotal.toFixed(2)),
         items: cart.map((c) => ({
           id: c.product.id,
           title: c.product.title,
           barcode: c.product.barcode,
           price: c.product.price,
           quantity: c.quantity,
+          applied_discount: discountCode || null,
         })),
       },
     ]);
@@ -447,6 +501,8 @@ export default function PasajdanalStore() {
     if (!error) {
       setOrderSuccess(orderNumber);
       setCart([]);
+      setDiscountPercent(0);
+      setDiscountCode(null);
       setIsCheckoutOpen(false);
     } else {
       alert("Sipariş oluşturulurken bir hata oluştu: " + error.message);
@@ -470,6 +526,18 @@ export default function PasajdanalStore() {
           </div>
         </div>
       </div>
+
+      {/* Kadir'in Aktif Özel İndirim Bandı */}
+      {discountPercent > 0 && discountCode && (
+        <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs py-2 px-4 shadow-xs">
+          <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 font-bold">
+            <Tag className="w-3.5 h-3.5" />
+            <span>
+              Kadir&apos;in Fırsat Masası Aktif: Sepetinizde %{discountPercent} Özel İndirim ({discountCode}) Uygulanıyor!
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Global Marka Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
@@ -886,13 +954,38 @@ export default function PasajdanalStore() {
                 </div>
 
                 <div className="mt-6 pt-4 border-t border-slate-100">
-                  <p className="text-3xl font-black text-slate-950 mb-4">
-                    {selectedProduct.price.toLocaleString("tr-TR", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{" "}
-                    ₺
-                  </p>
+                  {discountPercent > 0 ? (
+                    <div className="mb-4">
+                      <span className="text-sm line-through text-slate-400 mr-2">
+                        {selectedProduct.price.toLocaleString("tr-TR", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        ₺
+                      </span>
+                      <span className="text-3xl font-black text-emerald-600">
+                        {(
+                          selectedProduct.price *
+                          (1 - discountPercent / 100)
+                        ).toLocaleString("tr-TR", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        ₺
+                      </span>
+                      <span className="block text-xs font-bold text-emerald-700 mt-1">
+                        Kadir&apos;in %{discountPercent} Özel Fırsatı Uygulandı
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-3xl font-black text-slate-950 mb-4">
+                      {selectedProduct.price.toLocaleString("tr-TR", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      ₺
+                    </p>
+                  )}
                   <button
                     onClick={() => {
                       addToCart(selectedProduct);
@@ -973,7 +1066,7 @@ export default function PasajdanalStore() {
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3 mt-4 max-h-[55vh] overflow-y-auto pr-1">
+                <div className="space-y-3 mt-4 max-h-[50vh] overflow-y-auto pr-1">
                   {cart.map((item) => (
                     <div
                       key={item.product.id}
@@ -1023,9 +1116,35 @@ export default function PasajdanalStore() {
             </div>
 
             {cart.length > 0 && (
-              <div className="border-t border-slate-100 pt-4">
-                <div className="flex justify-between items-center mb-4">
-                  <span className="font-semibold text-slate-600 text-sm">
+              <div className="border-t border-slate-100 pt-4 space-y-2">
+                {discountPercent > 0 && (
+                  <>
+                    <div className="flex justify-between items-center text-xs text-slate-500">
+                      <span>Ara Toplam</span>
+                      <span>
+                        {cartSubtotal.toLocaleString("tr-TR", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        ₺
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs font-bold text-emerald-600">
+                      <span>Kadir Özel İndirimi ({discountCode} • %{discountPercent})</span>
+                      <span>
+                        -
+                        {discountAmount.toLocaleString("tr-TR", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        ₺
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                <div className="flex justify-between items-center pt-1 pb-2">
+                  <span className="font-semibold text-slate-700 text-sm">
                     Sipariş Toplamı
                   </span>
                   <span className="text-2xl font-black text-slate-950">
@@ -1104,15 +1223,23 @@ export default function PasajdanalStore() {
                 <option value="kapida_odeme">Kapıda Nakit / Kart ile Ödeme</option>
                 <option value="havale_eft">Havale / EFT (%5 İndirimli)</option>
               </select>
-              <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl flex justify-between items-center font-bold text-sm">
-                <span className="text-slate-600">Ödenecek Toplam:</span>
-                <span className="text-xl font-black text-[#0057FF]">
-                  {cartTotal.toLocaleString("tr-TR", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{" "}
-                  ₺
-                </span>
+              <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl space-y-1">
+                {discountPercent > 0 && (
+                  <div className="flex justify-between text-xs font-bold text-emerald-600">
+                    <span>Kadir Fırsat İndirimi ({discountCode}):</span>
+                    <span>-{discountAmount.toFixed(2)} ₺</span>
+                  </div>
+                )}
+                <div className="flex justify-between items-center font-bold text-sm">
+                  <span className="text-slate-600">Ödenecek Toplam:</span>
+                  <span className="text-xl font-black text-[#0057FF]">
+                    {cartTotal.toLocaleString("tr-TR", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{" "}
+                    ₺
+                  </span>
+                </div>
               </div>
               <button
                 disabled={submittingOrder}
@@ -1130,7 +1257,6 @@ export default function PasajdanalStore() {
       <div className="fixed bottom-5 right-5 z-40">
         {isChatOpen ? (
           <div className="bg-white border border-slate-200 shadow-2xl rounded-3xl w-[340px] sm:w-[390px] overflow-hidden">
-            {/* Görüntülü Karakter Video Sahnesi */}
             <div className="relative bg-gradient-to-b from-slate-900 via-[#071D49] to-slate-950 text-white p-4">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
@@ -1171,7 +1297,6 @@ export default function PasajdanalStore() {
                 </div>
               </div>
 
-              {/* Animasyonlu Karakter Portresi */}
               <div className="flex flex-col items-center py-2">
                 <div className="relative">
                   {isSpeaking && (
@@ -1211,7 +1336,6 @@ export default function PasajdanalStore() {
                   Kadir • Satış & Ürün Danışmanı
                 </p>
 
-                {/* Canlı Durum & Ses Dalga Göstergesi */}
                 <div className="h-5 flex items-center justify-center mt-1">
                   {isListening ? (
                     <span className="text-[11px] font-semibold text-rose-300 flex items-center gap-1.5">
@@ -1241,7 +1365,6 @@ export default function PasajdanalStore() {
               </div>
             </div>
 
-            {/* Yazılı Mesaj Geçmişi */}
             <div className="p-3.5 h-52 overflow-y-auto space-y-2.5 bg-slate-50 text-xs">
               {chatMessages.map((m, i) => (
                 <div
@@ -1258,7 +1381,6 @@ export default function PasajdanalStore() {
               <div ref={chatEndRef} />
             </div>
 
-            {/* Mikrofon + Yazılı Giriş Çubuğu */}
             <form
               onSubmit={handleChatSend}
               className="p-2.5 border-t border-slate-100 bg-white flex items-center gap-2"
