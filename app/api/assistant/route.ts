@@ -8,7 +8,7 @@ const supabase = createClient(
 
 export async function POST(req: Request) {
   try {
-    const { message, history } = await req.json();
+    const { message, history, activeProduct } = await req.json();
     const question = (message || "").trim();
 
     if (!question) {
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Katalogdan Aktif Ürünleri ID ve Barkodlarıyla Çek
+    // 2. Katalogdan Aktif Ürünleri Çek
     const { data: products } = await supabase
       .from("master_products")
       .select("id, master_sku, barcode, product_name, sale_price, category, image_url, description")
@@ -108,24 +108,33 @@ export async function POST(req: Request) {
         )
         .join("\n");
 
-      const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
+      const viewingInfo = activeProduct
+        ? `MÜŞTERİNİN ŞU AN EKRANDA İNCELEDİĞİ ÜRÜN: ID:${activeProduct.id} | ${activeProduct.title} (${activeProduct.price} TL)`
+        : "";
 
-EYLEM (SEPET VE SİPARİŞ) YETKİLERİN:
-Müşteri senden bir ürünü sepete eklemeni, sepeti açmanı veya sipariş/ödeme ekranına geçmeni isterse konuşmanın yanında "action" alanını doldurarak mağaza arayüzünü doğrudan yönetebilirsin:
-- Müşteri "sepete ekle", "bunu alayım", "sepete at", "2 tane ekle" gibi bir istekte bulunursa: Konuşma geçmişinde geçen veya mesajda tarif edilen en uygun ürünün ID'sini bul ve:
-  "action": {"type": "ADD_TO_CART", "productIds": ["urun_id_1"]}
-- Müşteri "sepetimi aç", "sepetimde ne var" derse:
-  "action": {"type": "OPEN_CART"}
-- Müşteri "siparişi tamamla", "ödeme ekranını aç", "satın almak istiyorum" derse:
-  "action": {"type": "OPEN_CHECKOUT"}
-- Normal sohbet ve bilgi sorularında:
-  "action": null
+      const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza müdürü/danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
+
+EYLEM (SEPET, SİPARİŞ VE CANLI PAZARLIK) YETKİLERİN:
+Müşterinin isteğine göre konuşmanın yanında "action" alanını döndürerek mağazayı yönetebilirsin:
+1. SEPETE EKLEME: Müşteri "sepete ekle", "bunu alayım", "sepete at" derse uygun ürünün ID'sini bul:
+   "action": {"type": "ADD_TO_CART", "productIds": ["urun_id_1"]}
+2. SEPETİ AÇMA: Müşteri "sepetimi aç", "sepetimde ne var" derse:
+   "action": {"type": "OPEN_CART"}
+3. ÖDEME EKRANI: Müşteri "siparişi tamamla", "ödeme ekranını aç" derse:
+   "action": {"type": "OPEN_CHECKOUT"}
+4. CANLI PAZARLIK & ÖZEL İNDİRİM: Müşteri "indirim yap", "ikramın olur mu", "pazarlık", "fiyatta bir şey yap", "kupon kodu var mı" derse:
+   Müşteriyi kırmayan ama marka değerini de koruyan gerçek bir esnaf/mağaza müdürü gibi davran ve anında %7 özel indirim tanımla:
+   "action": {"type": "APPLY_DISCOUNT", "code": "KADIR7", "percent": 7}
+5. Normal sohbet ve bilgi sorularında:
+   "action": null
 
 DİĞER KURALLAR:
-1. Hal hatır ("nasılsın", "iyi misin", "selam") gibi gündelik sorulara gerçek bir insan gibi içtenlikle karşılık ver, bunaltmadan ihtiyacına bağla.
+1. Hal hatır ("nasılsın", "iyi misin", "selam") gibi gündelik sorulara içtenlikle karşılık ver, bunaltmadan ihtiyacına bağla.
 2. Katalogdaki ürün açıklaması eksik olsa bile Google Search aracını kullanarak ürünün gerçek teknik özelliklerini ve kullanım alanlarını araştırıp müşteriye güvenle anlat.
 3. Cevapların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
-4. Ses tonu ("mood"): "energetic" (selamlaşma, öneri, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
+4. Ses tonu ("mood"): "energetic" (selamlaşma, indirim teklifi, öneri, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
+
+${viewingInfo}
 
 MAĞAZA KATALOĞU:
 ${catalogList || "Yeni sezon ürünler vitrine yükleniyor."}
@@ -182,7 +191,22 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       }
     }
 
-    // Yedek Akıllı Kural Motoru (Sepet Ekleme + Sohbet)
+    // Yedek Akıllı Kural Motoru
+    if (
+      qLower.includes("indirim") ||
+      qLower.includes("pazarlık") ||
+      qLower.includes("ikram") ||
+      qLower.includes("kupon") ||
+      qLower.includes("pahalı")
+    ) {
+      return NextResponse.json({
+        reply:
+          "Sizi mi kıracağım! Şu anki alışverişinize özel yüzde 7 Kadir Fırsat İndirimini sepetinize tanımladım. İndirimli fiyat üzerinden siparişinizi hemen oluşturabilirsiniz.",
+        mood: "energetic",
+        action: { type: "APPLY_DISCOUNT", code: "KADIR7", percent: 7 },
+      });
+    }
+
     const wantsAddToCart =
       qLower.includes("sepete ekle") ||
       qLower.includes("sepete at") ||
@@ -190,10 +214,10 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       qLower.includes("ekler misin");
 
     if (wantsAddToCart) {
-      const target = matchedProducts[0] || activeProducts[0];
+      const target = activeProduct || matchedProducts[0] || activeProducts[0];
       if (target) {
         return NextResponse.json({
-          reply: `Harika seçim! ${target.title} ürününü hemen sepetinize ekledim. İsterseniz başka ürün ekleyebilir veya sepetinizden siparişi hemen tamamlayabilirsiniz.`,
+          reply: `Harika seçim! ${target.title} ürününü hemen sepetinize ekledim. İsterseniz başka ürün ekleyebilir veya sepetinizden siparişi tamamlayabilirsiniz.`,
           mood: "energetic",
           action: { type: "ADD_TO_CART", productIds: [target.id] },
         });
@@ -225,7 +249,7 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
     ) {
       return NextResponse.json({
         reply:
-          "Çok teşekkür ederim, gayet iyiyim! Sizin gününüz nasıl geçiyor? Bugün incelemek veya sepetinize eklemek istediğiniz bir ürün varsa hemen yardımcı olayım.",
+          "Çok teşekkür ederim, gayet iyiyim! Sizin gününüz nasıl geçiyor? Bugün incelemek istediğiniz bir ürün varsa özellikleriyle anlatabilir, hatta size özel bir ikramda bulunabilirim.",
         mood: "energetic",
         action: null,
       });
