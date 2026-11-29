@@ -358,7 +358,6 @@ export default function AdminDashboard() {
         product_name: item.title,
         barcode: item.barcode,
         category: item.category,
-        price: item.price,
         sale_price: item.price,
         stock: item.stock,
         stock_quantity: item.stock,
@@ -461,13 +460,11 @@ export default function AdminDashboard() {
     const numericStock = Number(formStock) || 0;
     const cleanBarcode = formBarcode.trim();
 
-    // master_products tablosunda bulunan güvenli alanlar
     const payload: Record<string, any> = {
       title: formTitle.trim(),
       product_name: formTitle.trim(),
       barcode: cleanBarcode,
       category: formCategory.trim() || "Öne Çıkanlar",
-      price: numericPrice,
       sale_price: numericPrice,
       stock: numericStock,
       stock_quantity: numericStock,
