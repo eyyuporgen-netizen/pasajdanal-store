@@ -48,7 +48,7 @@ export async function POST(req: Request) {
     // 2. Katalogdan Aktif Ürünleri Çek
     const { data: products } = await supabase
       .from("master_products")
-      .select("product_name, sale_price, category, image_url")
+      .select("product_name, sale_price, category, image_url, description")
       .not("image_url", "is", null)
       .neq("image_url", "")
       .limit(250);
@@ -71,7 +71,6 @@ export async function POST(req: Request) {
       return keywords.some((kw: string) => title.includes(kw) || cat.includes(kw));
     });
 
-    // Son konuşma geçmişini metne çevir (hafıza için)
     const recentHistory = Array.isArray(history)
       ? history
           .slice(-6)
@@ -86,26 +85,30 @@ export async function POST(req: Request) {
     if (geminiKey) {
       const catalogList = (matchedProducts.length > 0
         ? matchedProducts.slice(0, 6)
-        : activeProducts.slice(0, 10)
+        : activeProducts.slice(0, 12)
       )
         .map(
           (p: any) =>
-            `- ${p.product_name} | Kategori: ${p.category || "Genel"} | Fiyat: ${Number(
+            `- Ürün: ${p.product_name} | Kategori: ${p.category || "Genel"} | Fiyat: ${Number(
               p.sale_price
-            ).toFixed(2)} TL`
+            ).toFixed(2)} TL | Açıklama: ${p.description || "Katalogda detay yok, Google aramasından teknik özelliklerini tamamla"}`
         )
         .join("\n");
 
-      const prompt = `Sen PASAJDANAL online mağazasının gerçek, samimi ve deneyimli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza danışmanı gibi doğal, sıcak ve akıcı Türkçe kullan.
+      const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza müdürü/danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
 
-KİŞİLİK VE İLETİŞİM KURALLARI:
-1. Hal hatır ("nasılsın", "iyi misin", "selam", "kolay gelsin", "kimsin") gibi gündelik sohbet sorularına tıpkı gerçek bir insan gibi içtenlikle karşılık ver, halini hatırını sor ve bunaltmadan "Bugün kendiniz veya sevdikleriniz için baktığınız özel bir ürün var mı?" gibi doğal bir geçiş yap.
-2. Asla uzun paragraflar yazma. Cevapların en fazla 2-3 cümle olsun, sıkmadan net ve akıcı konuş. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
-3. Müşterinin aradığı ürün tam eşleşmese bile "maalesef yok" deyip kestirip atma; katalogdaki en yakın kategori veya fiyat alternatiflerinden 1-2 tanesini öner.
-4. Çözüm odaklı ve satış odaklı ol: Fiyat söylediğinde aynı gün kargo, 500 TL üzeri ücretsiz kargo veya kapıda ödeme gibi avantajları doğal biçimde hatırlatıp sepete eklemeye teşvik et.
+KİŞİLİK, BİLGİ VE SATIŞ KURALLARI:
+1. Hal hatır ("nasılsın", "iyi misin", "selam", "kolay gelsin", "kimsin") gibi gündelik sorulara gerçek bir insan gibi içtenlikle karşılık ver, halini hatırını sor ve bunaltmadan konuyu ihtiyacına bağla.
+2. ÜRÜN BİLGİSİ TAMAMLAMA (GOOGLE ARAMA): Katalogdaki ürün açıklaması eksik veya boş olsa bile, Google Search aracını kullanarak o ürünün gerçek teknik özelliklerini, kullanım alanlarını, ne işe yaradığını ve avantajlarını araştırıp müşteriye net, güven veren yanıtlar ver. Asla "açıklaması yazmıyor" deme.
+3. SİPARİŞ REHBERLİĞİ: Müşteri nasıl sipariş vereceğini sorarsa veya kararsız kalırsa tüm adımlarda rehberlik et:
+   - Önce ürün kartındaki "Sepete Ekle" butonuna basmasını,
+   - Sağda açılan sepet ekranından "Güvenli Siparişi Tamamla" butonuna tıklamasını,
+   - Ad Soyad, Cep Telefonu, İl/İlçe, Açık Adres bilgilerini girip Kapıda Nakit/Kart veya Havale/EFT (%5 indirimli) seçeneklerinden birini seçerek siparişini saniyeler içinde onaylayabileceğini adım adım anlat.
+   - Ayrıca 500 TL üzeri ücretsiz kargo, saat 16:00'a kadar aynı gün kargo ve 14 gün koşulsuz iade güvencesini doğal biçimde hatırlat.
+4. Sıkıcı uzun paragraflar kurma; yanıtların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
 5. Müşterinin mesajına göre ses tonunu ("mood") belirle:
-   - "energetic": Selamlaşma, hal hatır, ürün önerisi ve kampanya konuşmalarında sıcak ve enerjik ton.
-   - "calm": Kargo, iade, şikayet, tereddüt veya sipariş takibi sorularında güven veren, sakin ve profesyonel ton.
+   - "energetic": Selamlaşma, hal hatır, ürün önerisi ve kampanya konuşmalarında sıcak ve özgüvenli ton.
+   - "calm": Kargo, iade, teknik detay, tereddüt veya sipariş takibi sorularında güven veren, sakin ve profesyonel ton.
    - "warm": Kısa onaylar ve genel sohbetlerde samimi doğal ton.
 
 MAĞAZA KATALOĞU:
@@ -126,6 +129,7 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
+            tools: [{ google_search: {} }],
           }),
         }
       );
@@ -133,7 +137,11 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       if (aiRes.ok) {
         const aiData = await aiRes.json();
         const rawText =
-          aiData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+          aiData?.candidates?.[0]?.content?.parts
+            ?.map((part: any) => part.text || "")
+            .join("")
+            .trim() || "";
+
         const cleanedJson = rawText
           .replace(/^```json\s*/i, "")
           .replace(/```\s*$/i, "")
@@ -157,7 +165,7 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       }
     }
 
-    // Yedek Akıllı Kural Motoru (API kotası veya bağlantı sorunu olursa)
+    // Yedek Akıllı Kural Motoru
     if (
       qLower.includes("nasılsın") ||
       qLower.includes("naber") ||
@@ -167,8 +175,20 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
     ) {
       return NextResponse.json({
         reply:
-          "Çok teşekkür ederim, harikayım! Sizin gününüz nasıl geçiyor? Bugün özellikle incelemek istediğiniz bir ürün veya kategori varsa keyifle yardımcı olayım.",
+          "Çok teşekkür ederim, gayet iyiyim! Sizin gününüz nasıl geçiyor? Bugün incelemek istediğiniz özel bir ürün varsa özellikleriyle birlikte memnuniyetle anlatayım.",
         mood: "energetic",
+      });
+    }
+
+    if (
+      qLower.includes("sipariş") ||
+      qLower.includes("nasıl alırım") ||
+      qLower.includes("satın al")
+    ) {
+      return NextResponse.json({
+        reply:
+          "Sipariş vermek çok pratik: Beğendiğiniz ürünün altındaki Sepete Ekle butonuna basın, ardından sağda açılan sepetten Güvenli Siparişi Tamamla seçeneğine tıklayın. Adres ve telefon bilgilerinizi girip kapıda ödeme veya havale seçeneğiyle siparişinizi hemen onaylayabilirsiniz.",
+        mood: "calm",
       });
     }
 
@@ -190,28 +210,9 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       });
     }
 
-    if (qLower.includes("kargo") || qLower.includes("iade")) {
-      return NextResponse.json({
-        reply:
-          "Hiç merak etmeyin, 500 TL üzeri siparişlerde kargo tamamen ücretsiz ve saat 16:00'a kadar verilen siparişleri aynı gün çıkarıyoruz. Ayrıca 14 gün içinde koşulsuz iade hakkınız var.",
-        mood: "calm",
-      });
-    }
-
-    const sampleAlt = activeProducts.slice(0, 2);
-    if (sampleAlt.length > 0) {
-      const names = sampleAlt
-        .map((p: any) => `${p.product_name} (${Number(p.sale_price).toFixed(2)} TL)`)
-        .join(" ve ");
-      return NextResponse.json({
-        reply: `Tam aradığınız kelimeyle eşleşen ürünü göremedim ama şu an en çok tercih edilen ${names} seçeneklerimize bakmak ister misiniz? Size en uygun alternatifi birlikte seçebiliriz.`,
-        mood: "warm",
-      });
-    }
-
     return NextResponse.json({
       reply:
-        "Memnuniyetle yardımcı olurum! Yeni sezon ürünlerimiz vitrinimize ekleniyor; bana nasıl bir ürün aradığınızı söylerseniz en uygun seçenekleri hemen sunabilirim.",
+        "Memnuniyetle yardımcı olurum! İlgilendiğiniz ürünün adını söylerseniz tüm teknik özelliklerini ve fiyat bilgisini paylaşabilir, sipariş adımında size eşlik edebilirim.",
       mood: "warm",
     });
   } catch {
