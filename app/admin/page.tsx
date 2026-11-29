@@ -359,7 +359,6 @@ export default function AdminDashboard() {
         barcode: item.barcode,
         category: item.category,
         sale_price: item.price,
-        stock: item.stock,
         stock_quantity: item.stock,
         image_url: item.image_url,
       }));
@@ -466,7 +465,6 @@ export default function AdminDashboard() {
       barcode: cleanBarcode,
       category: formCategory.trim() || "Öne Çıkanlar",
       sale_price: numericPrice,
-      stock: numericStock,
       stock_quantity: numericStock,
       image_url: formImageUrl.trim(),
     };
