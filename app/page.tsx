@@ -30,6 +30,7 @@ import {
   Gift,
   Check,
   Activity,
+  RefreshCw,
 } from "lucide-react";
 
 const supabase = createClient(
@@ -50,6 +51,8 @@ interface Product {
 interface CartItem {
   product: Product;
   quantity: number;
+  isSubscription?: boolean;
+  intervalDays?: number;
 }
 
 interface PulseNotification {
@@ -72,11 +75,15 @@ export default function PasajdanalStore() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
-  // 4. ÖZELLİK: Akıllı Paket Oluşturucu ("Kendi Setini Yap & Kazan")
+  // ABONELİK SİSTEMİ STATE ("Abone Ol & %12 Kazan")
+  const [purchaseMode, setPurchaseMode] = useState<"once" | "subscribe">("once");
+  const [subIntervalDays, setSubIntervalDays] = useState<number>(30);
+
+  // Akıllı Paket Oluşturucu ("Kendi Setini Yap & Kazan")
   const [isBundleOpen, setIsBundleOpen] = useState(false);
   const [bundleSelection, setBundleSelection] = useState<Product[]>([]);
 
-  // 5. ÖZELLİK: Canlı Mağaza Nabzı (Gerçek Zamanlı Sipariş & Stok Akışı)
+  // Canlı Mağaza Nabzı
   const [pulseNotice, setPulseNotice] = useState<PulseNotification | null>(null);
   const [pulseDismissed, setPulseDismissed] = useState(false);
 
@@ -99,6 +106,7 @@ export default function PasajdanalStore() {
   const [address, setAddress] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("kapida_odeme");
   const [orderSuccess, setOrderSuccess] = useState<string | null>(null);
+  const [subSuccess, setSubSuccess] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
 
   // Sesli, Görüntülü & Yazılı AI Karakter State
@@ -117,7 +125,7 @@ export default function PasajdanalStore() {
   >([
     {
       role: "bot",
-      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Aradığınız ürünün fotoğrafını yükleyebilir, kendi ürün setinizi oluşturup yüzde 15'e varan indirim kazanabilir veya sesli konuşarak sipariş verebilirsiniz.",
+      text: "Merhaba, ben Kadir! PASAJDANAL canlı müşteri danışmanınızım. Düzenli kullandığınız ürünleri aylık aboneliğe alarak her gönderimde yüzde 12 indirim ve ücretsiz kargo kazanabilir, fotoğraf yükleyerek ürün arayabilir veya sesli sipariş verebilirsiniz.",
     },
   ]);
 
@@ -135,7 +143,15 @@ export default function PasajdanalStore() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isThinking]);
 
-  // 5. ÖZELLİK: Supabase Gerçek Sipariş & Canlı Mağaza Nabzı Döngüsü
+  // Ürün modalı açıldığında varsayılan seçimi sıfırla
+  useEffect(() => {
+    if (selectedProduct) {
+      setPurchaseMode("once");
+      setSubIntervalDays(30);
+    }
+  }, [selectedProduct]);
+
+  // Canlı Mağaza Nabzı Döngüsü
   useEffect(() => {
     if (products.length === 0 || pulseDismissed) return;
 
@@ -154,7 +170,6 @@ export default function PasajdanalStore() {
 
     loadRecentOrders();
 
-    // Yeni sipariş düştüğünde anında canlı göster
     const channel = supabase
       .channel("live-store-orders")
       .on(
@@ -183,7 +198,6 @@ export default function PasajdanalStore() {
       )
       .subscribe();
 
-    // Periyodik canlı mağaza aktivitesi (gerçek sipariş geçmişi + katalog ürünleri)
     let pointer = 0;
     const interval = setInterval(() => {
       if (recentOrders.length > 0) {
@@ -299,7 +313,7 @@ export default function PasajdanalStore() {
       setDiscountPercent(7);
       setDiscountCode("KADIR7");
 
-      const offerMessage = `${selectedProduct.title} ürününü incelediğinizi gördüm. Kararsız kaldıysanız size özel yüzde 7 Kadir Fırsat İndirimini tanımladım! Hemen sepete eklerseniz indirim otomatik uygulanacak.`;
+      const offerMessage = `${selectedProduct.title} ürününü incelediğinizi gördüm. Tek seferlik alımda yüzde 7 Kadir Fırsatı, aylık aboneliğe geçerseniz tam yüzde 12 indirim ve ücretsiz kargo avantajınız var!`;
       setChatMessages((prev) => [
         ...prev,
         { role: "bot", text: offerMessage },
@@ -353,7 +367,6 @@ export default function PasajdanalStore() {
     recognition.start();
   };
 
-  // Görsel Yükleme ("Bana Bunu Bul")
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -374,7 +387,6 @@ export default function PasajdanalStore() {
     e.target.value = "";
   };
 
-  // Kadir'in Mağaza İçi Eylemlerini Çalıştır
   const executeAssistantAction = (action: any) => {
     if (!action || !action.type) return;
 
@@ -382,7 +394,18 @@ export default function PasajdanalStore() {
       action.productIds.forEach((pid: string) => {
         const found = products.find((p) => String(p.id) === String(pid));
         if (found) {
-          addToCart(found);
+          addToCart(found, false, 30);
+        }
+      });
+    } else if (
+      action.type === "ADD_SUBSCRIPTION" &&
+      Array.isArray(action.productIds)
+    ) {
+      const days = Number(action.intervalDays || 30);
+      action.productIds.forEach((pid: string) => {
+        const found = products.find((p) => String(p.id) === String(pid));
+        if (found) {
+          addToCart(found, true, days);
         }
       });
     } else if (action.type === "OPEN_CART") {
@@ -579,17 +602,29 @@ export default function PasajdanalStore() {
     return filtered;
   }, [products, selectedCategory, searchQuery, sortBy, aiMatchedIds]);
 
-  const addToCart = (product: Product) => {
+  const addToCart = (
+    product: Product,
+    isSubscription = false,
+    intervalDays = 30
+  ) => {
     setCart((prev) => {
-      const existing = prev.find((item) => item.product.id === product.id);
+      const existing = prev.find(
+        (item) =>
+          item.product.id === product.id &&
+          Boolean(item.isSubscription) === isSubscription
+      );
       if (existing) {
         return prev.map((item) =>
-          item.product.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
+          item.product.id === product.id &&
+          Boolean(item.isSubscription) === isSubscription
+            ? { ...item, quantity: item.quantity + 1, intervalDays }
             : item
         );
       }
-      return [...prev, { product, quantity: 1 }];
+      return [
+        ...prev,
+        { product, quantity: 1, isSubscription, intervalDays },
+      ];
     });
     setIsCartOpen(true);
   };
@@ -627,11 +662,13 @@ export default function PasajdanalStore() {
     setCart((prev) => {
       let next = [...prev];
       bundleSelection.forEach((prod) => {
-        const idx = next.findIndex((i) => i.product.id === prod.id);
+        const idx = next.findIndex(
+          (i) => i.product.id === prod.id && !i.isSubscription
+        );
         if (idx > -1) {
           next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
         } else {
-          next.push({ product: prod, quantity: 1 });
+          next.push({ product: prod, quantity: 1, isSubscription: false });
         }
       });
       return next;
@@ -651,11 +688,16 @@ export default function PasajdanalStore() {
     setIsCartOpen(true);
   };
 
-  const updateQty = (productId: string | number, delta: number) => {
+  const updateQty = (
+    productId: string | number,
+    isSub: boolean | undefined,
+    delta: number
+  ) => {
     setCart((prev) =>
       prev
         .map((item) =>
-          item.product.id === productId
+          item.product.id === productId &&
+          Boolean(item.isSubscription) === Boolean(isSub)
             ? { ...item, quantity: Math.max(0, item.quantity + delta) }
             : item
         )
@@ -663,17 +705,29 @@ export default function PasajdanalStore() {
     );
   };
 
+  const hasSubscriptionItem = useMemo(
+    () => cart.some((item) => item.isSubscription),
+    [cart]
+  );
+
+  // Sepet Hesaplaması: Abonelik ürünlerinde sabit %12 indirim uygulanır
   const cartSubtotal = useMemo(() => {
-    return cart.reduce(
-      (sum, item) => sum + Number(item.product.price || 0) * item.quantity,
-      0
-    );
+    return cart.reduce((sum, item) => {
+      const unitPrice = item.isSubscription
+        ? item.product.price * 0.88
+        : item.product.price;
+      return sum + unitPrice * item.quantity;
+    }, 0);
   }, [cart]);
 
   const discountAmount = useMemo(() => {
     if (discountPercent <= 0) return 0;
-    return (cartSubtotal * discountPercent) / 100;
-  }, [cartSubtotal, discountPercent]);
+    const nonSubTotal = cart.reduce((sum, item) => {
+      if (item.isSubscription) return sum;
+      return sum + item.product.price * item.quantity;
+    }, 0);
+    return (nonSubTotal * discountPercent) / 100;
+  }, [cart, discountPercent]);
 
   const cartTotal = useMemo(() => {
     return Math.max(0, cartSubtotal - discountAmount);
@@ -684,10 +738,15 @@ export default function PasajdanalStore() {
   }, [cart]);
 
   const freeShippingThreshold = 500;
-  const remainingForFreeShipping = Math.max(
-    0,
-    freeShippingThreshold - cartTotal
-  );
+  const remainingForFreeShipping = hasSubscriptionItem
+    ? 0
+    : Math.max(0, freeShippingThreshold - cartTotal);
+
+  const formatIntervalLabel = (days?: number) => {
+    if (days === 15) return "15 Günde Bir";
+    if (days === 60) return "2 Ayda Bir";
+    return "Ayda Bir";
+  };
 
   async function handleOrderSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -697,6 +756,7 @@ export default function PasajdanalStore() {
     setSubmittingOrder(true);
     const orderNumber = `PSJ-${Date.now().toString().slice(-6)}`;
 
+    // 1. Standart / İlk Gönderim Siparişini Kaydet
     const { error } = await supabase.from("store_orders").insert([
       {
         order_number: orderNumber,
@@ -710,16 +770,62 @@ export default function PasajdanalStore() {
           id: c.product.id,
           title: c.product.title,
           barcode: c.product.barcode,
-          price: c.product.price,
+          price: c.isSubscription
+            ? Number((c.product.price * 0.88).toFixed(2))
+            : c.product.price,
           quantity: c.quantity,
-          applied_discount: discountCode || null,
+          subscription_interval: c.isSubscription ? c.intervalDays || 30 : null,
+          applied_discount: c.isSubscription ? "ABONE12" : discountCode || null,
         })),
       },
     ]);
 
+    // 2. Abonelik Seçilen Ürünler Varsa store_subscriptions Tablosuna İşle
+    const subItems = cart.filter((c) => c.isSubscription);
+    let createdSubCode: string | null = null;
+
+    if (!error && subItems.length > 0) {
+      const interval = subItems[0].intervalDays || 30;
+      const nextDate = new Date();
+      nextDate.setDate(nextDate.getDate() + interval);
+      const subCode = `SUB-${Date.now().toString().slice(-6)}`;
+      const recurringTotal = subItems.reduce(
+        (sum, s) => sum + s.product.price * 0.88 * s.quantity,
+        0
+      );
+
+      const { error: subErr } = await supabase
+        .from("store_subscriptions")
+        .insert([
+          {
+            subscription_code: subCode,
+            customer_name: customerName,
+            customer_phone: customerPhone,
+            city,
+            shipping_address: address,
+            interval_days: interval,
+            next_delivery_date: nextDate.toISOString().split("T")[0],
+            status: "active",
+            recurring_total: Number(recurringTotal.toFixed(2)),
+            items: subItems.map((s) => ({
+              id: s.product.id,
+              title: s.product.title,
+              barcode: s.product.barcode,
+              subscribed_price: Number((s.product.price * 0.88).toFixed(2)),
+              quantity: s.quantity,
+            })),
+          },
+        ]);
+
+      if (!subErr) {
+        createdSubCode = subCode;
+      }
+    }
+
     setSubmittingOrder(false);
     if (!error) {
       setOrderSuccess(orderNumber);
+      setSubSuccess(createdSubCode);
       setCart([]);
       setDiscountPercent(0);
       setDiscountCode(null);
@@ -731,7 +837,6 @@ export default function PasajdanalStore() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans antialiased selection:bg-[#0057FF] selection:text-white">
-      {/* Gizli Görsel Yükleme Inputu */}
       <input
         ref={imageInputRef}
         type="file"
@@ -747,7 +852,7 @@ export default function PasajdanalStore() {
             PASAJDANAL RESMİ ONLINE MAĞAZASI • DOĞRUDAN MARKADAN GÜVENLİ ALIŞVERİŞ
           </span>
           <div className="hidden md:flex items-center gap-6 text-slate-400">
-            <span>500 ₺ Üzeri Ücretsiz Kargo</span>
+            <span>Düzenli Gönderimde %12 İndirim + Ücretsiz Kargo</span>
             <span>•</span>
             <span>Aynı Gün Hızlı Gönderim</span>
             <span>•</span>
@@ -762,7 +867,7 @@ export default function PasajdanalStore() {
           <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 font-bold">
             <Tag className="w-3.5 h-3.5" />
             <span>
-              Özel Fırsat Aktif: Sepetinizde %{discountPercent} İndirim ({discountCode}) Uygulanıyor!
+              Özel Fırsat Aktif: Tek seferlik ürünlerde %{discountPercent} İndirim ({discountCode}) Uygulanıyor!
             </span>
           </div>
         </div>
@@ -868,7 +973,7 @@ export default function PasajdanalStore() {
         )}
       </header>
 
-      {/* Sipariş Başarı Bildirimi */}
+      {/* Sipariş & Abonelik Başarı Bildirimi */}
       {orderSuccess && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
           <div className="bg-emerald-950 text-white rounded-2xl p-5 flex items-center justify-between shadow-lg">
@@ -879,14 +984,20 @@ export default function PasajdanalStore() {
               <div>
                 <p className="font-bold text-base">
                   Siparişiniz Onaylandı • Takip No: {orderSuccess}
+                  {subSuccess ? ` • Abonelik Kodu: ${subSuccess}` : ""}
                 </p>
                 <p className="text-xs sm:text-sm text-emerald-200 mt-0.5">
-                  Siparişiniz hazırlık aşamasına alındı. Kargo çıkışı yapıldığında SMS ile bilgilendirileceksiniz.
+                  {subSuccess
+                    ? "İlk paketiniz bugün hazırlanıyor; sonraki gönderimleriniz seçtiğiniz periyotta %12 indirimli olarak otomatik planlandı."
+                    : "Siparişiniz hazırlık aşamasına alındı. Kargo çıkışı yapıldığında SMS ile bilgilendirileceksiniz."}
                 </p>
               </div>
             </div>
             <button
-              onClick={() => setOrderSuccess(null)}
+              onClick={() => {
+                setOrderSuccess(null);
+                setSubSuccess(null);
+              }}
               className="p-1.5 hover:bg-white/10 rounded-lg"
             >
               <X className="w-5 h-5" />
@@ -902,14 +1013,14 @@ export default function PasajdanalStore() {
             <div className="relative z-10 max-w-2xl">
               <div className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-md border border-white/15 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide uppercase mb-5">
                 <Sparkles className="w-3.5 h-3.5 text-blue-300" />
-                <span>Yeni Sezon Koleksiyonu Yayında</span>
+                <span>Düzenli Gönderim & Akıllı Mağaza Deneyimi</span>
               </div>
               <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1]">
                 Seçkin Ürünler, Aracısız Doğrudan{" "}
                 <span className="text-blue-300">PASAJDANAL</span> Güvencesiyle.
               </h1>
               <p className="text-slate-300 text-sm sm:text-base mt-4 leading-relaxed max-w-xl">
-                Yüksek kalite standartlarında seçilmiş ürünleri üretici ve ana dağıtıcı avantajıyla keşfedin. Kendi setinizi oluşturun, %15&apos;e varan anında indirim kazanın.
+                Düzenli kullandığınız ürünlerde aylık otomatik gönderim aboneliğini seçin, her teslimatta %12 indirim ve ücretsiz kargo ayrıcalığından yararlanın.
               </p>
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <a
@@ -947,14 +1058,14 @@ export default function PasajdanalStore() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-white border border-slate-200/70 rounded-2xl p-4 flex items-center gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#0057FF] flex items-center justify-center shrink-0">
-              <Truck className="w-5 h-5" />
+              <RefreshCw className="w-5 h-5" />
             </div>
             <div>
               <p className="text-xs sm:text-sm font-bold text-slate-900">
-                Aynı Gün Kargo
+                Abone Ol %12 Kazan
               </p>
               <p className="text-[11px] text-slate-500">
-                16:00&apos;a kadar siparişlerde
+                Düzenli gönderimde sabit indirim
               </p>
             </div>
           </div>
@@ -979,10 +1090,10 @@ export default function PasajdanalStore() {
             </div>
             <div>
               <p className="text-xs sm:text-sm font-bold text-slate-900">
-                Kolay İade Hakkı
+                Kolay İade & İptal
               </p>
               <p className="text-[11px] text-slate-500">
-                14 gün koşulsuz değişim
+                Aboneliği istediğin an durdur
               </p>
             </div>
           </div>
@@ -1150,17 +1261,15 @@ export default function PasajdanalStore() {
 
                     <button
                       onClick={() => setSelectedProduct(product)}
-                      title="Hızlı İncele"
+                      title="İncele & Abonelik Seçenekleri"
                       className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 backdrop-blur-xs border border-slate-200 text-slate-700 hover:bg-[#0057FF] hover:text-white hover:border-[#0057FF] flex items-center justify-center opacity-0 group-hover:opacity-100 transition shadow-xs"
                     >
                       <Eye className="w-4 h-4" />
                     </button>
 
-                    {product.price >= freeShippingThreshold && (
-                      <span className="absolute bottom-3 left-3 bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                        Ücretsiz Kargo
-                      </span>
-                    )}
+                    <span className="absolute bottom-3 left-3 bg-blue-50 text-[#0057FF] border border-blue-200/80 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                      Abonelikte %12 İndirim
+                    </span>
                   </div>
 
                   <div className="p-4 pb-2">
@@ -1192,13 +1301,29 @@ export default function PasajdanalStore() {
                       Stokta
                     </span>
                   </div>
-                  <button
-                    onClick={() => addToCart(product)}
-                    className="w-full bg-slate-950 hover:bg-[#0057FF] text-white font-bold py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm transition-colors flex items-center justify-center gap-2"
-                  >
-                    <ShoppingBag className="w-4 h-4" />
-                    <span>Sepete Ekle</span>
-                  </button>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <button
+                      onClick={() => addToCart(product, false, 30)}
+                      className="w-full bg-slate-950 hover:bg-[#0057FF] text-white font-bold py-2.5 rounded-xl text-xs transition-colors flex items-center justify-center gap-2"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      <span>Sepete Ekle</span>
+                    </button>
+                    <button
+                      onClick={() => setSelectedProduct(product)}
+                      className="w-full bg-blue-50 hover:bg-blue-100 text-[#0057FF] font-bold py-2 rounded-xl text-[11px] transition-colors flex items-center justify-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>
+                        Abone Ol:{" "}
+                        {(product.price * 0.88).toLocaleString("tr-TR", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        ₺ / ay
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
@@ -1206,7 +1331,7 @@ export default function PasajdanalStore() {
         )}
       </main>
 
-      {/* Akıllı Paket Oluşturucu Modalı ("Kendi Setini Yap & Kazan") */}
+      {/* Akıllı Paket Oluşturucu Modalı */}
       {isBundleOpen && (
         <div
           onClick={() => setIsBundleOpen(false)}
@@ -1345,7 +1470,7 @@ export default function PasajdanalStore() {
         </div>
       )}
 
-      {/* Ürün Detay Penceresi */}
+      {/* Ürün Detay & Abonelik Seçim Penceresi */}
       {selectedProduct && (
         <div
           onClick={() => setSelectedProduct(null)}
@@ -1353,7 +1478,7 @@ export default function PasajdanalStore() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-slate-200"
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
           >
             <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
               <span className="text-xs font-bold uppercase tracking-wider text-[#0057FF] bg-blue-50 px-3 py-1 rounded-full">
@@ -1371,7 +1496,7 @@ export default function PasajdanalStore() {
                 <img
                   src={selectedProduct.image_url}
                   alt={selectedProduct.title}
-                  className="max-h-80 w-full object-contain"
+                  className="max-h-72 w-full object-contain"
                 />
               </div>
               <div className="flex flex-col justify-between">
@@ -1380,58 +1505,148 @@ export default function PasajdanalStore() {
                     {selectedProduct.title}
                   </h2>
                   {selectedProduct.barcode && (
-                    <p className="text-xs text-slate-400 mt-1.5 font-mono">
+                    <p className="text-xs text-slate-400 mt-1 font-mono">
                       Ürün Kodu: {selectedProduct.barcode}
                     </p>
                   )}
-                  <p className="text-sm text-slate-600 mt-4 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-slate-600 mt-3 leading-relaxed">
                     {selectedProduct.description ||
                       `${selectedProduct.title} — PASAJDANAL kalite kontrol standartlarından geçirilmiş olup orijinal ambalajında, adınıza faturalı olarak aynı gün kargoya teslim edilir.`}
                   </p>
+
+                  {/* ABONELİK vs TEK SEFERLİK SEÇİM KARTLARI */}
+                  <div className="mt-5 space-y-2.5">
+                    <div
+                      onClick={() => setPurchaseMode("subscribe")}
+                      className={`cursor-pointer rounded-2xl border-2 p-3.5 transition ${
+                        purchaseMode === "subscribe"
+                          ? "border-[#0057FF] bg-blue-50/50"
+                          : "border-slate-200 hover:border-blue-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div
+                            className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                              purchaseMode === "subscribe"
+                                ? "border-[#0057FF]"
+                                : "border-slate-400"
+                            }`}
+                          >
+                            {purchaseMode === "subscribe" && (
+                              <span className="w-2 h-2 rounded-full bg-[#0057FF]" />
+                            )}
+                          </div>
+                          <span className="text-xs sm:text-sm font-black text-slate-950">
+                            Abone Ol & Düzenli Gönderim
+                          </span>
+                          <span className="text-[10px] font-black bg-emerald-600 text-white px-2 py-0.5 rounded-full">
+                            %12 İNDİRİM
+                          </span>
+                        </div>
+                        <span className="text-base font-black text-[#0057FF]">
+                          {(selectedProduct.price * 0.88).toLocaleString(
+                            "tr-TR",
+                            {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            }
+                          )}{" "}
+                          ₺
+                        </span>
+                      </div>
+
+                      {purchaseMode === "subscribe" && (
+                        <div className="mt-3 pt-2.5 border-t border-blue-100 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-600">
+                              Gönderim Sıklığı:
+                            </span>
+                            <select
+                              value={subIntervalDays}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) =>
+                                setSubIntervalDays(Number(e.target.value))
+                              }
+                              className="bg-white border border-blue-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-900 outline-none"
+                            >
+                              <option value={15}>15 Günde Bir</option>
+                              <option value={30}>Ayda Bir (Önerilen)</option>
+                              <option value={60}>2 Ayda Bir</option>
+                            </select>
+                          </div>
+                          <p className="text-[11px] text-emerald-700 font-semibold">
+                            • Her gönderimde ücretsiz kargo + istediğiniz zaman tek tıkla iptal.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      onClick={() => setPurchaseMode("once")}
+                      className={`cursor-pointer rounded-2xl border-2 p-3.5 transition ${
+                        purchaseMode === "once"
+                          ? "border-slate-900 bg-slate-50"
+                          : "border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div
+                            className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                              purchaseMode === "once"
+                                ? "border-slate-900"
+                                : "border-slate-400"
+                            }`}
+                          >
+                            {purchaseMode === "once" && (
+                              <span className="w-2 h-2 rounded-full bg-slate-900" />
+                            )}
+                          </div>
+                          <span className="text-xs sm:text-sm font-bold text-slate-800">
+                            Tek Seferlik Satın Alım
+                          </span>
+                        </div>
+                        <span className="text-base font-black text-slate-900">
+                          {(
+                            selectedProduct.price *
+                            (1 - discountPercent / 100)
+                          ).toLocaleString("tr-TR", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{" "}
+                          ₺
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="mt-6 pt-4 border-t border-slate-100">
-                  {discountPercent > 0 ? (
-                    <div className="mb-4">
-                      <span className="text-sm line-through text-slate-400 mr-2">
-                        {selectedProduct.price.toLocaleString("tr-TR", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        ₺
-                      </span>
-                      <span className="text-3xl font-black text-emerald-600">
-                        {(
-                          selectedProduct.price *
-                          (1 - discountPercent / 100)
-                        ).toLocaleString("tr-TR", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        ₺
-                      </span>
-                      <span className="block text-xs font-bold text-emerald-700 mt-1">
-                        %{discountPercent} Özel Fırsat Uygulandı ({discountCode})
-                      </span>
-                    </div>
-                  ) : (
-                    <p className="text-3xl font-black text-slate-950 mb-4">
-                      {selectedProduct.price.toLocaleString("tr-TR", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}{" "}
-                      ₺
-                    </p>
-                  )}
+                <div className="mt-5 pt-4 border-t border-slate-100">
                   <button
                     onClick={() => {
-                      addToCart(selectedProduct);
+                      addToCart(
+                        selectedProduct,
+                        purchaseMode === "subscribe",
+                        subIntervalDays
+                      );
                       setSelectedProduct(null);
                     }}
                     className="w-full bg-[#0057FF] hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-sm transition flex items-center justify-center gap-2 shadow-md"
                   >
-                    <ShoppingBag className="w-4 h-4" />
-                    <span>Sepete Ekle</span>
+                    {purchaseMode === "subscribe" ? (
+                      <>
+                        <RefreshCw className="w-4 h-4" />
+                        <span>
+                          Aboneliği Başlat ({formatIntervalLabel(subIntervalDays)})
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <ShoppingBag className="w-4 h-4" />
+                        <span>Sepete Ekle</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
@@ -1469,7 +1684,9 @@ export default function PasajdanalStore() {
                   <p className="text-xs font-semibold text-slate-800">
                     {remainingForFreeShipping === 0 ? (
                       <span className="text-emerald-700 font-bold">
-                        Tebrikler! Siparişiniz Ücretsiz Kargo kazandınız.
+                        {hasSubscriptionItem
+                          ? "Abonelik Ayrıcalığı: Tüm gönderimlerinizde Ücretsiz Kargo!"
+                          : "Tebrikler! Siparişiniz Ücretsiz Kargo kazandınız."}
                       </span>
                     ) : (
                       <>
@@ -1485,10 +1702,14 @@ export default function PasajdanalStore() {
                     <div
                       className="h-full bg-[#0057FF] transition-all duration-300"
                       style={{
-                        width: `${Math.min(
-                          100,
-                          (cartTotal / freeShippingThreshold) * 100
-                        )}%`,
+                        width: `${
+                          hasSubscriptionItem
+                            ? 100
+                            : Math.min(
+                                100,
+                                (cartTotal / freeShippingThreshold) * 100
+                              )
+                        }%`,
                       }}
                     />
                   </div>
@@ -1504,82 +1725,89 @@ export default function PasajdanalStore() {
                 </div>
               ) : (
                 <div className="space-y-3 mt-4 max-h-[50vh] overflow-y-auto pr-1">
-                  {cart.map((item) => (
-                    <div
-                      key={item.product.id}
-                      className="flex items-center gap-3 border border-slate-200/80 rounded-2xl p-3"
-                    >
-                      <img
-                        src={item.product.image_url}
-                        alt={item.product.title}
-                        className="w-16 h-16 object-contain bg-white rounded-xl border border-slate-100 p-1 shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-bold text-slate-900 line-clamp-2">
-                          {item.product.title}
-                        </p>
-                        <p className="text-sm font-black text-[#0057FF] mt-1">
-                          {(item.product.price * item.quantity).toLocaleString(
-                            "tr-TR",
-                            {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
+                  {cart.map((item, idx) => {
+                    const effectivePrice = item.isSubscription
+                      ? item.product.price * 0.88
+                      : item.product.price;
+                    return (
+                      <div
+                        key={`${item.product.id}-${idx}`}
+                        className="flex items-center gap-3 border border-slate-200/80 rounded-2xl p-3"
+                      >
+                        <img
+                          src={item.product.image_url}
+                          alt={item.product.title}
+                          className="w-16 h-16 object-contain bg-white rounded-xl border border-slate-100 p-1 shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-bold text-slate-900 line-clamp-2">
+                            {item.product.title}
+                          </p>
+                          {item.isSubscription && (
+                            <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                              <RefreshCw className="w-2.5 h-2.5" />
+                              {formatIntervalLabel(item.intervalDays)} (%12 İndirim)
+                            </span>
+                          )}
+                          <p className="text-sm font-black text-[#0057FF] mt-1">
+                            {(effectivePrice * item.quantity).toLocaleString(
+                              "tr-TR",
+                              {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              }
+                            )}{" "}
+                            ₺
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 bg-slate-100 rounded-xl p-1">
+                          <button
+                            onClick={() =>
+                              updateQty(
+                                item.product.id,
+                                item.isSubscription,
+                                -1
+                              )
                             }
-                          )}{" "}
-                          ₺
-                        </p>
+                            className="p-1 hover:bg-white rounded-lg transition"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="px-2 text-xs font-bold">
+                            {item.quantity}
+                          </span>
+                          <button
+                            onClick={() =>
+                              updateQty(item.product.id, item.isSubscription, 1)
+                            }
+                            className="p-1 hover:bg-white rounded-lg transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 bg-slate-100 rounded-xl p-1">
-                        <button
-                          onClick={() => updateQty(item.product.id, -1)}
-                          className="p-1 hover:bg-white rounded-lg transition"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="px-2 text-xs font-bold">
-                          {item.quantity}
-                        </span>
-                        <button
-                          onClick={() => updateQty(item.product.id, 1)}
-                          className="p-1 hover:bg-white rounded-lg transition"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
             {cart.length > 0 && (
               <div className="border-t border-slate-100 pt-4 space-y-2">
-                {discountPercent > 0 && (
-                  <>
-                    <div className="flex justify-between items-center text-xs text-slate-500">
-                      <span>Ara Toplam</span>
-                      <span>
-                        {cartSubtotal.toLocaleString("tr-TR", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        ₺
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center text-xs font-bold text-emerald-600">
-                      <span>
-                        Özel İndirim ({discountCode} • %{discountPercent})
-                      </span>
-                      <span>
-                        -
-                        {discountAmount.toLocaleString("tr-TR", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        ₺
-                      </span>
-                    </div>
-                  </>
+                {discountPercent > 0 && discountAmount > 0 && (
+                  <div className="flex justify-between items-center text-xs font-bold text-emerald-600">
+                    <span>
+                      Ek İndirim ({discountCode} • %{discountPercent})
+                    </span>
+                    <span>
+                      -
+                      {discountAmount.toLocaleString("tr-TR", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      ₺
+                    </span>
+                  </div>
                 )}
 
                 <div className="flex justify-between items-center pt-1 pb-2">
@@ -1601,7 +1829,9 @@ export default function PasajdanalStore() {
                   }}
                   className="w-full bg-[#0057FF] hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-sm transition shadow-md"
                 >
-                  Güvenli Siparişi Tamamla
+                  {hasSubscriptionItem
+                    ? "Aboneliği & Siparişi Onayla"
+                    : "Güvenli Siparişi Tamamla"}
                 </button>
               </div>
             )}
@@ -1609,7 +1839,7 @@ export default function PasajdanalStore() {
         </div>
       )}
 
-      {/* Sipariş Tamamlama Modalı */}
+      {/* Sipariş & Abonelik Tamamlama Modalı */}
       {isCheckoutOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl">
@@ -1663,13 +1893,12 @@ export default function PasajdanalStore() {
                 <option value="havale_eft">Havale / EFT (%5 İndirimli)</option>
               </select>
               <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl space-y-1">
-                {discountPercent > 0 && (
-                  <div className="flex justify-between text-xs font-bold text-emerald-600">
-                    <span>Uygulanan İndirim ({discountCode}):</span>
-                    <span>-{discountAmount.toFixed(2)} ₺</span>
-                  </div>
+                {hasSubscriptionItem && (
+                  <p className="text-xs font-bold text-emerald-700">
+                    • Seçili ürünleriniz için %12 indirimli düzenli gönderim aboneliği oluşturulacaktır.
+                  </p>
                 )}
-                <div className="flex justify-between items-center font-bold text-sm">
+                <div className="flex justify-between items-center font-bold text-sm pt-1">
                   <span className="text-slate-600">Ödenecek Toplam:</span>
                   <span className="text-xl font-black text-[#0057FF]">
                     {cartTotal.toLocaleString("tr-TR", {
@@ -1685,16 +1914,16 @@ export default function PasajdanalStore() {
                 type="submit"
                 className="w-full bg-[#0057FF] hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-sm transition shadow-md"
               >
-                {submittingOrder ? "Siparişiniz Oluşturuluyor..." : "Siparişi Onayla"}
+                {submittingOrder ? "İşleminiz Tamamlanıyor..." : "Siparişi Onayla"}
               </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* 5. ÖZELLİK: Sol Alt Canlı Mağaza Nabzı Bildirim Kartı */}
+      {/* Sol Alt Canlı Mağaza Nabzı Bildirim Kartı */}
       {pulseNotice && !pulseDismissed && (
-        <div className="fixed bottom-5 left-5 z-30 max-w-xs sm:max-w-sm bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl rounded-2xl p-3 flex items-center gap-3 animate-fade-in">
+        <div className="fixed bottom-5 left-5 z-30 max-w-xs sm:max-w-sm bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl rounded-2xl p-3 flex items-center gap-3">
           {pulseNotice.imageUrl && (
             <img
               src={pulseNotice.imageUrl}
@@ -1829,7 +2058,7 @@ export default function PasajdanalStore() {
                     </div>
                   ) : isThinking ? (
                     <span className="text-[11px] text-blue-200 animate-pulse">
-                      Görsel ve katalog analiz ediliyor...
+                      Katalog ve abonelik seçenekleri kontrol ediliyor...
                     </span>
                   ) : (
                     <span className="text-[11px] text-slate-300">
@@ -1954,7 +2183,7 @@ export default function PasajdanalStore() {
                 <span>PASAJDANAL</span>
               </div>
               <p className="text-xs text-slate-400 mt-3 leading-relaxed max-w-sm">
-                Doğrudan mağazadan güvenli alışveriş deneyimi. Seçkin ürün portföyümüz, hızlı kargo ağımız ve müşteri odaklı hizmet anlayışımızla yanınızdayız.
+                Doğrudan mağazadan güvenli alışveriş deneyimi. Düzenli gönderim abonelikleri, hızlı kargo ağımız ve müşteri odaklı hizmet anlayışımızla yanınızdayız.
               </p>
             </div>
 
@@ -1985,9 +2214,9 @@ export default function PasajdanalStore() {
                 Müşteri Hizmetleri
               </h4>
               <ul className="space-y-2 text-xs">
+                <li>Abone Ol & Düzenli Gönderim (%12 İndirim)</li>
                 <li>Aynı Gün Kargo & Teslimat</li>
                 <li>14 Gün Koşulsuz İade Garantisi</li>
-                <li>Kapıda Ödeme & Havale/EFT Seçenekleri</li>
                 <li>7/24 Sesli & Görüntülü Müşteri Danışmanı</li>
               </ul>
             </div>
