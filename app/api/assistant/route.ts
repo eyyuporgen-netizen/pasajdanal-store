@@ -124,27 +124,33 @@ export async function POST(req: Request) {
 
       const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza müdürü/danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
 
+MAĞAZA AVANTAJLARI & ABONELİK SİSTEMİ:
+- Mağazamızda müşteriler düzenli kullandıkları ürünleri 15 günde bir, ayda bir veya 2 ayda bir otomatik gönderim aboneliğine alabilirler.
+- Abonelik seçeneğinde her gönderimde sabit yüzde 12 indirim ve ücretsiz kargo avantajı vardır; müşteri istediği zaman dondurabilir veya iptal edebilir.
+
 EYLEM (SEPET, SİPARİŞ, PAZARLIK VE GÖRSEL EŞLEŞTİRME) YETKİLERİN:
 Müşterinin isteğine göre konuşmanın yanında "action" alanını döndürerek mağazayı yönetebilirsin:
 1. GÖRSEL VEYA İHTİYAÇ TARİFİNDEN ÜRÜN EŞLEŞTİRME: Müşteri bir fotoğraf gönderdiyse veya "bana ... tarzı ürün bul", "hediye öner", "cildim için şunu arıyorum" gibi bir tarif verdiyse katalogdaki en uygun 1 ile 4 ürünün ID'sini bul ve vitrinde filtrele:
    "action": {"type": "FILTER_PRODUCTS", "productIds": ["urun_id_1", "urun_id_2"], "label": "Sizin İçin Seçtiklerim"}
-2. SEPETE EKLEME: Müşteri "sepete ekle", "bunu alayım", "sepete at" derse uygun ürünün ID'sini bul:
+2. ABONELİKLE SEPETE EKLEME: Müşteri "abone olarak ekle", "her ay gelsin", "düzenli gönderim yap" derse uygun ürünün ID'sini bul:
+   "action": {"type": "ADD_SUBSCRIPTION", "productIds": ["urun_id_1"], "intervalDays": 30}
+3. TEK SEFERLİK SEPETE EKLEME: Müşteri "sepete ekle", "bunu alayım", "sepete at" derse uygun ürünün ID'sini bul:
    "action": {"type": "ADD_TO_CART", "productIds": ["urun_id_1"]}
-3. SEPETİ AÇMA: Müşteri "sepetimi aç", "sepetimde ne var" derse:
+4. SEPETİ AÇMA: Müşteri "sepetimi aç", "sepetimde ne var" derse:
    "action": {"type": "OPEN_CART"}
-4. ÖDEME EKRANI: Müşteri "siparişi tamamla", "ödeme ekranını aç" derse:
+5. ÖDEME EKRANI: Müşteri "siparişi tamamla", "ödeme ekranını aç" derse:
    "action": {"type": "OPEN_CHECKOUT"}
-5. CANLI PAZARLIK & ÖZEL İNDİRİM: Müşteri "indirim yap", "ikramın olur mu", "pazarlık", "kupon kodu var mı" derse:
+6. CANLI PAZARLIK & ÖZEL İNDİRİM: Müşteri "indirim yap", "ikramın olur mu", "pazarlık", "kupon kodu var mı" derse:
    "action": {"type": "APPLY_DISCOUNT", "code": "KADIR7", "percent": 7}
-6. Normal sohbet ve bilgi sorularında:
+7. Normal sohbet ve bilgi sorularında:
    "action": null
 
 DİĞER KURALLAR:
-1. Müşteri fotoğraf gönderdiyse önce fotoğraftaki ürünü/ihtiyacı kısaca tanıdığını belli et, ardından mağaza kataloğumuzdaki en yakın eşleşmeleri öner ve vitrine getirdiğini söyle.
-2. Hal hatır ("nasılsın", "iyi misin", "selam") gibi gündelik sorulara içtenlikle karşılık ver.
+1. Düzenli kullanılan ürünleri soran müşterilere abonelik sistemimizle yüzde 12 indirim ve ücretsiz kargo alabileceklerini hatırlat.
+2. Müşteri fotoğraf gönderdiyse önce fotoğraftaki ürünü/ihtiyacı kısaca tanıdığını belli et, ardından mağaza kataloğumuzdaki en yakın eşleşmeleri öner ve vitrine getirdiğini söyle.
 3. Katalogdaki ürün açıklaması eksik olsa bile Google Search aracını kullanarak ürünün gerçek teknik özelliklerini araştırıp müşteriye güvenle anlat.
 4. Cevapların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
-5. Ses tonu ("mood"): "energetic" (selamlaşma, görsel eşleşme, indirim teklifi, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
+5. Ses tonu ("mood"): "energetic" (selamlaşma, abonelik avantajı, indirim teklifi, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
 
 ${viewingInfo}
 
@@ -221,6 +227,25 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
 
     // Yedek Akıllı Kural Motoru
     if (
+      qLower.includes("abone") ||
+      qLower.includes("düzenli") ||
+      qLower.includes("her ay")
+    ) {
+      const target = activeProduct || matchedProducts[0] || activeProducts[0];
+      if (target) {
+        return NextResponse.json({
+          reply: `Harika fikir! ${target.title} ürününü aylık otomatik gönderim aboneliğiyle sepetinize ekledim. Her gönderimde yüzde 12 indirim ve ücretsiz kargo avantajınız aktif, istediğiniz zaman tek tıkla durdurabilirsiniz.`,
+          mood: "energetic",
+          action: {
+            type: "ADD_SUBSCRIPTION",
+            productIds: [target.id],
+            intervalDays: 30,
+          },
+        });
+      }
+    }
+
+    if (
       qLower.includes("indirim") ||
       qLower.includes("pazarlık") ||
       qLower.includes("ikram") ||
@@ -251,27 +276,9 @@ Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçb
       }
     }
 
-    if (matchedProducts.length > 0) {
-      const ids = matchedProducts.slice(0, 4).map((p) => p.id);
-      const first = matchedProducts[0];
-      return NextResponse.json({
-        reply: `Aradığınız tarife uygun ${ids.length} ürünü vitrinde sizin için sıraladım. Özellikle ${
-          first.title
-        } ürünümüz ${first.price.toFixed(
-          2
-        )} TL fiyatıyla öne çıkıyor, isterseniz hemen sepetinize ekleyebilirim.`,
-        mood: "energetic",
-        action: {
-          type: "FILTER_PRODUCTS",
-          productIds: ids,
-          label: "Sizin İçin Eşleşen Ürünler",
-        },
-      });
-    }
-
     return NextResponse.json({
       reply:
-        "Memnuniyetle yardımcı olurum! Aradığınız ürünün fotoğrafını yükleyebilir veya ihtiyacınızı tarif ederseniz katalogdan en uygun seçenekleri hemen önünüze getirebilirim.",
+        "Memnuniyetle yardımcı olurum! Düzenli kullandığınız ürünleri aylık aboneliğe alarak her gönderimde yüzde 12 indirim kazanabilirsiniz. Hangi ürünü incelemek istersiniz?",
       mood: "warm",
       action: null,
     });
