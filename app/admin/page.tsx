@@ -21,6 +21,8 @@ import {
   Image as ImageIcon,
   FileSpreadsheet,
   Truck,
+  Lock,
+  LogOut,
 } from "lucide-react";
 
 const supabaseUrl =
@@ -28,6 +30,9 @@ const supabaseUrl =
 const supabaseKey =
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-key";
 const supabase = createClient(supabaseUrl, supabaseKey);
+
+const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || "2026";
+const ADMIN_AUTH_KEY = "pasajdanal_admin_unlocked_v1";
 
 interface AdminProduct {
   id: string | number;
@@ -90,6 +95,11 @@ interface BulkParsedItem {
 }
 
 export default function AdminDashboard() {
+  // Yönetici Şifre Kilidi
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState("");
+
   const [activeTab, setActiveTab] = useState<
     "products" | "orders" | "subscriptions" | "demand"
   >("products");
@@ -135,8 +145,36 @@ export default function AdminDashboard() {
   const [formDescription, setFormDescription] = useState("");
 
   useEffect(() => {
-    fetchAllData();
+    if (typeof window !== "undefined") {
+      const unlocked = window.sessionStorage.getItem(ADMIN_AUTH_KEY) === "true";
+      if (unlocked) {
+        setIsAuthenticated(true);
+      }
+    }
   }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchAllData();
+    }
+  }, [isAuthenticated]);
+
+  const handleAdminLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pinInput.trim() === ADMIN_PIN) {
+      window.sessionStorage.setItem(ADMIN_AUTH_KEY, "true");
+      setIsAuthenticated(true);
+      setPinError("");
+    } else {
+      setPinError("Hatalı yönetici şifresi. Tekrar deneyin.");
+    }
+  };
+
+  const handleAdminLogout = () => {
+    window.sessionStorage.removeItem(ADMIN_AUTH_KEY);
+    setIsAuthenticated(false);
+    setPinInput("");
+  };
 
   async function fetchAllData() {
     setLoading(true);
@@ -173,7 +211,9 @@ export default function AdminDashboard() {
           row.master_sku ||
           ""
         ).trim();
-        const rawSku = row.master_sku ? String(row.master_sku).trim() : undefined;
+        const rawSku = row.master_sku
+          ? String(row.master_sku).trim()
+          : undefined;
 
         return {
           id: row.id ?? rawSku ?? rawBarcode ?? idx,
@@ -304,7 +344,9 @@ export default function AdminDashboard() {
       const lower = line.toLowerCase();
       if (
         lower.startsWith("barkod") &&
-        (lower.includes("ürün") || lower.includes("urun") || lower.includes("ad"))
+        (lower.includes("ürün") ||
+          lower.includes("urun") ||
+          lower.includes("ad"))
       ) {
         continue;
       }
@@ -548,10 +590,7 @@ export default function AdminDashboard() {
 
     if (!error) {
       setProducts((prev) =>
-        prev.filter(
-          (p) =>
-            (p.masterSku || p.barcode) !== matchVal
-        )
+        prev.filter((p) => (p.masterSku || p.barcode) !== matchVal)
       );
     } else {
       alert("Silme hatası: " + error.message);
@@ -628,6 +667,65 @@ export default function AdminDashboard() {
     }
   };
 
+  // Kilitli Giriş Ekranı
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+        <form
+          onSubmit={handleAdminLogin}
+          className="w-full max-w-sm bg-slate-900 border border-white/10 rounded-3xl p-6 space-y-4 shadow-2xl"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#0057FF] flex items-center justify-center">
+              <Lock className="w-4 h-4 text-white" />
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                PASAJDANAL LLC (USA) • YETKİLİ GİRİŞİ
+              </p>
+              <h1 className="text-base font-black">Yönetim Paneli Kilidi</h1>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-400">
+            Mağaza yönetimine erişmek için yönetici şifresini girin.
+          </p>
+
+          <div>
+            <input
+              type="password"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="Yönetici Şifresi / PIN"
+              autoFocus
+              className="w-full bg-slate-950 border border-white/15 focus:border-[#0057FF] rounded-xl px-3.5 py-2.5 text-sm outline-none"
+            />
+            {pinError && (
+              <p className="text-xs font-semibold text-rose-400 mt-1.5">
+                {pinError}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <a
+              href="/"
+              className="flex-1 text-center bg-white/10 hover:bg-white/15 text-slate-200 font-bold py-2.5 rounded-xl text-xs transition"
+            >
+              Mağazaya Dön
+            </a>
+            <button
+              type="submit"
+              className="flex-1 bg-[#0057FF] hover:bg-blue-600 text-white font-bold py-2.5 rounded-xl text-xs transition"
+            >
+              Giriş Yap
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans antialiased">
       {/* Üst Bar */}
@@ -675,6 +773,13 @@ export default function AdminDashboard() {
             >
               <Plus className="w-4 h-4" />
               <span>Yeni Ürün Ekle</span>
+            </button>
+            <button
+              onClick={handleAdminLogout}
+              className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-600 text-rose-200 hover:text-white transition"
+              title="Kilitle / Çıkış Yap"
+            >
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -1262,9 +1367,7 @@ export default function AdminDashboard() {
                       <span className="font-black text-[#0057FF]">
                         {item.price.toFixed(2)} ₺
                       </span>
-                      <span className="text-slate-600">
-                        {item.stock} adet
-                      </span>
+                      <span className="text-slate-600">{item.stock} adet</span>
                     </div>
                   ))}
                 </div>
