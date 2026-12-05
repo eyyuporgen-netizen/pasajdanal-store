@@ -42,11 +42,14 @@ import {
 import VerifiedProductReviews, {
   ProductReviewItem,
 } from "@/components/VerifiedProductReviews";
+import MonthlySubscriptionModal from "@/components/MonthlySubscriptionModal";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co",
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-key"
 );
+
+const MONTHLY_SUBSCRIPTION_DISCOUNT_RATE = 0.06;
 
 interface StoreProductItem {
   id: string;
@@ -57,6 +60,12 @@ interface StoreProductItem {
   price: number;
   stock: number;
   image_url: string;
+}
+
+interface CartEntry {
+  product: StoreProductItem;
+  qty: number;
+  monthlyAutoDelivery: boolean;
 }
 
 interface KadirMessage {
@@ -243,6 +252,15 @@ function translateProductTitle(
   return working.replace(new RegExp(brandToken, "g"), "PASAJDANAL").trim();
 }
 
+function getEffectiveUnitPrice(
+  basePrice: number,
+  monthlyAutoDelivery: boolean
+): number {
+  const safe = Number(basePrice || 0);
+  if (!monthlyAutoDelivery) return safe;
+  return Number((safe * (1 - MONTHLY_SUBSCRIPTION_DISCOUNT_RATE)).toFixed(2));
+}
+
 function inferTextLocale(
   input: string,
   fallback: SupportedLocale
@@ -343,15 +361,21 @@ function buildComprehensiveProductDetails(
 ): string {
   const title = translateProductTitle(prod.title, lang);
   const priceText = formatLocalizedPrice(prod.price, lang);
+  const subPriceText = formatLocalizedPrice(
+    getEffectiveUnitPrice(prod.price, true),
+    lang
+  );
   const catText = translateCategoryLabel(prod.category, lang);
   const isNailFile = /tırnak|törpü|nail|file|nagel/i.test(
     `${prod.title} ${title}`
   );
 
   if (lang === "en") {
+    const subLine = `• **Monthly auto-delivery (6% off):** ${subPriceText} per unit when shipped automatically every month.`;
     if (isNailFile) {
       return [
         `• **${title}** (${priceText}, Stock: ${prod.stock}, Category: ${catText})`,
+        subLine,
         `• **What it is:** A precision nail filing/polishing tool designed to shape nail edges smoothly and refine nail surfaces without harsh tearing.`,
         `• **How to use:** Lightly file in one direction from outer edge toward the center of the nail; avoid aggressive back-and-forth sawing on thin nails.`,
         `• **Cleaning & hygiene:** Brush off nail dust after each use, wash gently with mild soap and lukewarm water (or wipe with an alcohol-free/suitable surface wipe), and dry completely.`,
@@ -360,6 +384,7 @@ function buildComprehensiveProductDetails(
     }
     return [
       `• **${title}** (${priceText}, Stock: ${prod.stock}, Category: ${catText})`,
+      subLine,
       `• **What it is:** A retail product listed in ${catText} on PASAJDANAL (SKU: ${prod.sku}).`,
       `• **How to use:** Follow the product's intended daily application/usage guidelines and inspect dimensions/specifications before use.`,
       `• **Cleaning & care:** Clean gently with a soft cloth appropriate to its material; avoid harsh chemicals or abrasive pads unless specified.`,
@@ -367,9 +392,11 @@ function buildComprehensiveProductDetails(
     ].join("\n");
   }
 
+  const subLineTr = `• **Aylık otomatik gönderim (%6 indirim):** Her ay otomatik gönderimde adet başı ${subPriceText}.`;
   if (isNailFile) {
     return [
       `• **${title}** — ${priceText} (Stok: ${prod.stock}, Kategori: ${catText})`,
+      subLineTr,
       `• **Ne işe yarar / Nedir:** Tırnak kenarlarını pürüzsüz şekilde şekillendirmeye ve tırnak yüzeyini nazikçe düzeltip parlatmaya yardımcı bakım ürünüdür.`,
       `• **Nasıl kullanılır:** Tırnaklar kuru veya hafif nemliyken kenardan ortaya doğru tek yönde, nazik hareketlerle törpüleyin; tırnak katmanlarını yormamak için sert ileri-geri sürtmeden kaçının.`,
       `• **Nasıl temizlenir:** Her kullanım sonrası tırnak tozunu yumuşak bir fırçayla temizleyin; ılık su ve hafif sabunla nazikçe yıkayıp (cam/uygun yüzeyse malzeme sınırlarına dikkat ederek) tamamen kurulayın.`,
@@ -379,6 +406,7 @@ function buildComprehensiveProductDetails(
 
   return [
     `• **${title}** — ${priceText} (Stok: ${prod.stock}, Kategori: ${catText})`,
+    subLineTr,
     `• **Ne işe yarar / Nedir:** PASAJDANAL'da ${catText} kategorisinde sunulan ${title} ürünüdür (SKU: ${prod.sku}).`,
     `• **Nasıl kullanılır:** Ürünü kullanım amacına uygun şekilde, aşırı baskı uygulamadan ve talimatlarına göre kullanın.`,
     `• **Nasıl temizlenir:** Kullanım sonrası malzeme yapısına uygun yumuşak, hafif nemli veya kuru bir bezle nazikçe temizleyin; aşındırıcı kimyasallardan kaçının.`,
@@ -397,14 +425,10 @@ export default function PasajdanalStorePage() {
     useState<StoreProductItem | null>(null);
   const [activeProductForVoice, setActiveProductForVoice] =
     useState<StoreProductItem | null>(null);
-  const [cart, setCart] = useState<
-    Array<{ product: StoreProductItem; qty: number }>
-  >([]);
+  const [cart, setCart] = useState<CartEntry[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isSubscriptionModalOpen, setIsSubscriptionModalOpen] = useState(false);
-  const [selectedSubPlan, setSelectedSubPlan] = useState<"30" | "60">("30");
 
-  // Hologram + 3D Ürün İnceleme Sahnesi
   const [view3DEnabled, setView3DEnabled] = useState(true);
   const [hologramMode, setHologramMode] = useState(true);
   const [rotate3D, setRotate3D] = useState({ x: 12, y: -20 });
@@ -412,7 +436,6 @@ export default function PasajdanalStorePage() {
   const [autoSpin3D, setAutoSpin3D] = useState(true);
   const [kadirAvatarBroken, setKadirAvatarBroken] = useState(false);
 
-  // Kadir Yapay Zeka Canlı Destek + Tüm Dillerde Erkek Ses + Görsel + Talep Formu
   const [isKadirOpen, setIsKadirOpen] = useState(false);
   const [kadirInput, setKadirInput] = useState("");
   const [kadirThinking, setKadirThinking] = useState(false);
@@ -426,7 +449,6 @@ export default function PasajdanalStorePage() {
     dataUrl: string;
   } | null>(null);
 
-  // Geri Dönüş / Destek Talebi Formu
   const [isTicketFormOpen, setIsTicketFormOpen] = useState(false);
   const [ticketName, setTicketName] = useState("");
   const [ticketContact, setTicketContact] = useState("");
@@ -454,13 +476,13 @@ export default function PasajdanalStorePage() {
   const getKadirGreeting = (loc: SupportedLocale) => {
     switch (loc) {
       case "en":
-        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support assistant. Ask me about any product's usage, care & storage, 3D hologram view, photo search, or cart commands.";
+        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support assistant. Ask me about any product's usage, care & storage, monthly auto-delivery (6% off), 3D hologram view, photo search, or cart commands.";
       case "de":
-        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL. Fragen Sie mich nach Anwendung, Pflege & Aufbewahrung, 3D-Hologramm, Fotosuche oder Warenkorb-Befehlen.";
+        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL. Fragen Sie mich nach Anwendung, Pflege & Aufbewahrung, monatlicher Lieferung (6% Rabatt), 3D-Hologramm oder Warenkorb.";
       case "ar":
-        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL. اسألني عن أي منتج وطريقة استخدامه وتنظيفه وحفظه أو العرض ثلاثي الأبعاد أو السلة.";
+        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL. اسألني عن أي منتج وطريقة استخدامه وتنظيفه وحفظه أو التوصيل الشهري التلقائي بخصم 6% أو السلة.";
       default:
-        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka asistanıyım. Ürünlerin ne olduğu, nasıl kullanıldığı, temizliği ve saklanması, 3D hologram inceleme veya sepet komutları hakkında sorabilirsin.";
+        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka asistanıyım. Ürünlerin ne olduğu, nasıl kullanıldığı, temizliği ve saklanması, her ay otomatik gönderimde %6 indirim, 3D hologram inceleme veya sepet komutları hakkında sorabilirsin.";
     }
   };
 
@@ -738,14 +760,23 @@ export default function PasajdanalStorePage() {
     return buildStoreJsonLd(seoList, locale);
   }, [filteredProducts, reviewStatsBySku, locale]);
 
-  const addToCart = (product: StoreProductItem, quantity = 1) => {
+  const addToCart = (
+    product: StoreProductItem,
+    quantity = 1,
+    monthlyAutoDelivery = false
+  ) => {
     if (!product || product.stock <= 0) return;
     const safeQty = Math.max(1, Math.min(product.stock, quantity));
     setCart((prev) => {
-      const found = prev.find((item) => item.product.sku === product.sku);
+      const found = prev.find(
+        (item) =>
+          item.product.sku === product.sku &&
+          item.monthlyAutoDelivery === monthlyAutoDelivery
+      );
       if (found) {
         return prev.map((item) =>
-          item.product.sku === product.sku
+          item.product.sku === product.sku &&
+          item.monthlyAutoDelivery === monthlyAutoDelivery
             ? {
                 ...item,
                 qty: Math.min(product.stock, item.qty + safeQty),
@@ -753,28 +784,42 @@ export default function PasajdanalStorePage() {
             : item
         );
       }
-      return [...prev, { product, qty: safeQty }];
+      return [...prev, { product, qty: safeQty, monthlyAutoDelivery }];
     });
   };
 
   const removeFromCart = (product: StoreProductItem, quantity = 1) => {
     if (!product) return;
-    setCart((prev) =>
-      prev
-        .map((item) =>
-          item.product.sku === product.sku
-            ? { ...item, qty: Math.max(0, item.qty - quantity) }
-            : item
-        )
-        .filter((item) => item.qty > 0)
-    );
+    setCart((prev) => {
+      let remainingToRemove = quantity;
+      const updated: CartEntry[] = [];
+      for (let i = prev.length - 1; i >= 0; i--) {
+        const entry = prev[i];
+        if (entry.product.sku === product.sku && remainingToRemove > 0) {
+          if (entry.qty > remainingToRemove) {
+            updated.unshift({ ...entry, qty: entry.qty - remainingToRemove });
+            remainingToRemove = 0;
+          } else {
+            remainingToRemove -= entry.qty;
+          }
+        } else {
+          updated.unshift(entry);
+        }
+      }
+      return updated;
+    });
   };
 
-  const updateCartQty = (sku: string, delta: number) => {
+  const updateCartQty = (
+    sku: string,
+    monthlyAutoDelivery: boolean,
+    delta: number
+  ) => {
     setCart((prev) =>
       prev
         .map((item) =>
-          item.product.sku === sku
+          item.product.sku === sku &&
+          item.monthlyAutoDelivery === monthlyAutoDelivery
             ? { ...item, qty: Math.max(0, item.qty + delta) }
             : item
         )
@@ -851,7 +896,6 @@ export default function PasajdanalStorePage() {
       setActiveProductForVoice(mentionedProduct);
     }
 
-    // 1. Önce "sepetten çıkar / sil / kaldır" komutunu kontrol et
     const removeQty = parseRemoveQuantityFromCommand(cleanText);
     if (removeQty) {
       const targetProd =
@@ -879,7 +923,6 @@ export default function PasajdanalStorePage() {
       }
     }
 
-    // 2. Sonra "sepete ekle" komutunu kontrol et
     const addQty = parseAddQuantityFromCommand(cleanText);
     if (addQty) {
       const targetProd =
@@ -889,7 +932,7 @@ export default function PasajdanalStorePage() {
         null;
 
       if (targetProd) {
-        addToCart(targetProd, addQty);
+        addToCart(targetProd, addQty, false);
         const prodName = translateProductTitle(targetProd.title, targetLang);
         const cartMsg =
           targetLang === "en"
@@ -906,7 +949,6 @@ export default function PasajdanalStorePage() {
       }
     }
 
-    // 3. Ürün hakkında detaylı bilgi sorusuysa (ne olduğu, kullanımı, temizliği, muhafazası)
     if (isProductInfoQuestion(cleanText) && mentionedProduct && !imgPayload) {
       const detailReply = buildComprehensiveProductDetails(
         mentionedProduct,
@@ -921,7 +963,6 @@ export default function PasajdanalStorePage() {
       return;
     }
 
-    // 4. Katalog + Gemini / Site Ajanı API çağrısı
     try {
       const res = await fetch("/api/assistant", {
         method: "POST",
@@ -1172,7 +1213,14 @@ export default function PasajdanalStorePage() {
   );
 
   const totalCartTry = useMemo(
-    () => cart.reduce((acc, item) => acc + item.product.price * item.qty, 0),
+    () =>
+      cart.reduce(
+        (acc, item) =>
+          acc +
+          getEffectiveUnitPrice(item.product.price, item.monthlyAutoDelivery) *
+            item.qty,
+        0
+      ),
     [cart]
   );
 
@@ -1191,10 +1239,10 @@ export default function PasajdanalStorePage() {
   };
 
   const heroSubByLocale: Record<SupportedLocale, string> = {
-    tr: "Ürünleri yapay zeka destekli 3D hologram vitrinimizde inceleyin, ihtiyacınıza en uygun ürünü kolayca bulun veya düzenli gönderim avantajlarından yararlanın.",
-    en: "Explore products in our AI-powered 3D hologram storefront, find what fits best, and enjoy direct PASAJDANAL service.",
-    de: "Entdecken Sie Produkte in unserem KI-gestützten 3D-Hologramm-Shop und finden Sie das passende Produkt.",
-    ar: "استكشف المنتجات في متجرنا الهولوغرافي ثلاثي الأبعاد المدعوم بالذكاء الاصطناعي.",
+    tr: "Ürünleri yapay zeka destekli 3D hologram vitrinimizde inceleyin, ihtiyacınıza en uygun ürünü kolayca bulun veya her ay otomatik gönderimde %6 indirim avantajından yararlanın.",
+    en: "Explore products in our AI-powered 3D hologram storefront, find what fits best, and enjoy 6% off with monthly automatic delivery.",
+    de: "Entdecken Sie Produkte in unserem KI-gestützten 3D-Hologramm-Shop und sparen Sie 6% bei monatlicher Lieferung.",
+    ar: "استكشف المنتجات في متجرنا الهولوغرافي ثلاثي الأبعاد واستفد من خصم 6% مع التوصيل الشهري التلقائي.",
   };
 
   const cartButtonLabel: Record<SupportedLocale, string> = {
@@ -1223,7 +1271,7 @@ export default function PasajdanalStorePage() {
       explore: "Koleksiyonu Keşfet",
       askKadir: "Kadir'e Danış",
       photoFind: "Fotoğrafla Bul",
-      subscriptionBtn: "Abonelik Sistemi",
+      subscriptionBtn: "Abonelik Sistemi (%6 İndirim)",
       kadirSub: "Yapay Zeka Ajanı • Sesli & Görüntülü",
       view3dLabel: "3D Görünüm",
       holoLabel: "Hologram",
@@ -1235,7 +1283,7 @@ export default function PasajdanalStorePage() {
       explore: "Explore Collection",
       askKadir: "Ask Kadir AI",
       photoFind: "Find by Photo",
-      subscriptionBtn: "Subscription System",
+      subscriptionBtn: "Subscription System (6% Off)",
       kadirSub: "AI Agent • Voice & Video",
       view3dLabel: "3D View",
       holoLabel: "Hologram",
@@ -1247,7 +1295,7 @@ export default function PasajdanalStorePage() {
       explore: "Kollektion entdecken",
       askKadir: "Kadir KI fragen",
       photoFind: "Per Foto finden",
-      subscriptionBtn: "Abo-System",
+      subscriptionBtn: "Abo-System (6% Rabatt)",
       kadirSub: "KI-Agent • Sprache & Video",
       view3dLabel: "3D-Ansicht",
       holoLabel: "Hologramm",
@@ -1259,7 +1307,7 @@ export default function PasajdanalStorePage() {
       explore: "استكشف المجموعة",
       askKadir: "اسأل قادر بالذكاء الاصطناعي",
       photoFind: "ابحث بالصورة",
-      subscriptionBtn: "نظام الاشتراك",
+      subscriptionBtn: "نظام الاشتراك (خصم 6%)",
       kadirSub: "مساعد ذكي • صوت وفيديو",
       view3dLabel: "عرض 3D",
       holoLabel: "هولوغرام",
@@ -1302,7 +1350,6 @@ export default function PasajdanalStorePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPayload) }}
       />
 
-      {/* Üst Kurumsal & Dil/Para Birimi Barı */}
       <div className="bg-slate-950 text-white text-xs border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1339,7 +1386,6 @@ export default function PasajdanalStorePage() {
         </div>
       </div>
 
-      {/* Marka Başlığı, Ana Sayfa Butonu, Arama & Sepetim */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
           <div className="flex items-center justify-between gap-3">
@@ -1407,7 +1453,6 @@ export default function PasajdanalStorePage() {
           </button>
         </div>
 
-        {/* Kategori Çubuğu */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-3 flex items-center gap-2 overflow-x-auto">
           {categories.map((cat) => {
             const active = selectedCategory === cat;
@@ -1433,7 +1478,6 @@ export default function PasajdanalStorePage() {
         </div>
       </header>
 
-      {/* Ana Sayfa Hero Alanı */}
       <section className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6">
         <div className="rounded-3xl bg-gradient-to-br from-[#0057FF] via-[#073B9E] to-slate-950 text-white p-6 sm:p-10 shadow-xl border border-white/10">
           <span className="inline-flex items-center gap-1.5 bg-white/10 border border-white/15 text-sky-200 text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full">
@@ -1491,7 +1535,6 @@ export default function PasajdanalStorePage() {
         </div>
       </section>
 
-      {/* Ürün Katalog Alanı (Yalnızca Stokta Olan Ürünler) */}
       <main
         ref={catalogRef}
         className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8"
@@ -1579,7 +1622,7 @@ export default function PasajdanalStorePage() {
                       onClick={(e) => {
                         e.stopPropagation();
                         setActiveProductForVoice(prod);
-                        addToCart(prod, 1);
+                        addToCart(prod, 1, false);
                       }}
                       className="bg-[#0057FF] hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition"
                     >
@@ -1593,7 +1636,6 @@ export default function PasajdanalStorePage() {
         )}
       </main>
 
-      {/* Alt Kurumsal Bilgi */}
       <footer className="bg-slate-950 text-slate-300 text-xs border-t border-white/10 mt-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -1606,104 +1648,24 @@ export default function PasajdanalStorePage() {
         </div>
       </footer>
 
-      {/* Abonelik Sistemi Modalı */}
-      {isSubscriptionModalOpen && (
-        <div
-          onClick={() => setIsSubscriptionModalOpen(false)}
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <Repeat className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-black text-slate-950">
-                    {qLabels.subscriptionBtn}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Düzenli gönderimde %12 abonelik avantajı
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsSubscriptionModalOpen(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <MonthlySubscriptionModal
+        isOpen={isSubscriptionModalOpen}
+        onClose={() => setIsSubscriptionModalOpen(false)}
+        product={selectedProduct || activeProductForVoice || products[0] || null}
+        locale={locale}
+        onSubscriptionCreated={({ subscriptionCode, product, qty, chargeDay }) => {
+          addToCart(product, qty, true);
+          setKadirMessages((prev) => [
+            ...prev,
+            {
+              id: `sub-${Date.now()}`,
+              role: "assistant",
+              content: `Aylık otomatik gönderim aboneliğin (%6 indirim, her ayın ${chargeDay}. günü) oluşturuldu. Kod: ${subscriptionCode}. Tutar bloke edildi ve telefon/e-posta/WhatsApp bildirimleri tetiklendi.`,
+            },
+          ]);
+        }}
+      />
 
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setSelectedSubPlan("30")}
-                className={`p-3.5 rounded-2xl border text-left transition ${
-                  selectedSubPlan === "30"
-                    ? "border-[#0057FF] bg-blue-50/70"
-                    : "border-slate-200 hover:border-slate-300"
-                }`}
-              >
-                <p className="text-xs font-black text-slate-950">
-                  Her 30 Günde Bir
-                </p>
-                <p className="text-[11px] text-emerald-700 font-bold mt-1">
-                  %12 Abonelik İndirimi
-                </p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedSubPlan("60")}
-                className={`p-3.5 rounded-2xl border text-left transition ${
-                  selectedSubPlan === "60"
-                    ? "border-[#0057FF] bg-blue-50/70"
-                    : "border-slate-200 hover:border-slate-300"
-                }`}
-              >
-                <p className="text-xs font-black text-slate-950">
-                  Her 60 Günde Bir
-                </p>
-                <p className="text-[11px] text-emerald-700 font-bold mt-1">
-                  %12 Abonelik İndirimi
-                </p>
-              </button>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsSubscriptionModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
-              >
-                Kapat
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target =
-                    selectedProduct ||
-                    activeProductForVoice ||
-                    products[0] ||
-                    null;
-                  if (target) addToCart(target, 1);
-                  setIsSubscriptionModalOpen(false);
-                  setIsCartOpen(true);
-                }}
-                className="bg-[#0057FF] hover:bg-blue-700 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl"
-              >
-                Aboneliği Sepete Uygula ({selectedSubPlan} Gün)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Sağ Alt: Kadir Yapay Zeka Ajanı */}
       <div className="fixed bottom-5 right-5 z-40">
         {isKadirOpen ? (
           <div
@@ -1806,7 +1768,6 @@ export default function PasajdanalStorePage() {
               </div>
             )}
 
-            {/* Hızlı Ajan Araç Barı */}
             <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 text-[11px]">
               <button
                 type="button"
@@ -2024,7 +1985,6 @@ export default function PasajdanalStorePage() {
         )}
       </div>
 
-      {/* Ürün Detay + Hologram 3D Sahnesi + Doğrulanmış Müşteri Yorumları Modalı */}
       {selectedProduct && (
         <div
           onClick={() => setSelectedProduct(null)}
@@ -2055,7 +2015,6 @@ export default function PasajdanalStorePage() {
               </button>
             </div>
 
-            {/* Hologram & 3D Görünüm Kontrolleri */}
             <div className="mt-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -2217,20 +2176,33 @@ export default function PasajdanalStorePage() {
               </div>
             </div>
 
-            <div className="mt-4 flex items-center justify-between">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
               <span className="text-lg font-black text-slate-950">
                 {formatLocalizedPrice(selectedProduct.price, locale)}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  addToCart(selectedProduct, 1);
-                  setSelectedProduct(null);
-                }}
-                className="bg-[#0057FF] hover:bg-blue-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl"
-              >
-                {t.addToCart}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveProductForVoice(selectedProduct);
+                    setSelectedProduct(null);
+                    setIsSubscriptionModalOpen(true);
+                  }}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold px-3.5 py-2.5 rounded-xl"
+                >
+                  Aylık Abone Ol (%6 İndirim)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    addToCart(selectedProduct, 1, false);
+                    setSelectedProduct(null);
+                  }}
+                  className="bg-[#0057FF] hover:bg-blue-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl"
+                >
+                  {t.addToCart}
+                </button>
+              </div>
             </div>
 
             <VerifiedProductReviews
@@ -2245,7 +2217,6 @@ export default function PasajdanalStorePage() {
         </div>
       )}
 
-      {/* Sepet Çekmecesi */}
       {isCartOpen && (
         <div
           onClick={() => setIsCartOpen(false)}
@@ -2275,43 +2246,63 @@ export default function PasajdanalStorePage() {
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {cart.map((item) => (
-                    <div
-                      key={item.product.sku}
-                      className="py-3 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {translateProductTitle(item.product.title, locale)}
-                        </p>
-                        <p className="text-[11px] font-semibold text-[#0057FF]">
-                          {formatLocalizedPrice(
-                            item.product.price * item.qty,
-                            locale
-                          )}
-                        </p>
+                  {cart.map((item) => {
+                    const unitPrice = getEffectiveUnitPrice(
+                      item.product.price,
+                      item.monthlyAutoDelivery
+                    );
+                    return (
+                      <div
+                        key={`${item.product.sku}-${item.monthlyAutoDelivery ? "sub" : "one"}`}
+                        className="py-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {translateProductTitle(item.product.title, locale)}
+                          </p>
+                          <p className="text-[11px] font-semibold text-[#0057FF]">
+                            {formatLocalizedPrice(unitPrice * item.qty, locale)}
+                            {item.monthlyAutoDelivery ? (
+                              <span className="ml-1.5 text-emerald-700 font-bold">
+                                • Aylık (%6 indirim)
+                              </span>
+                            ) : null}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCartQty(
+                                item.product.sku,
+                                item.monthlyAutoDelivery,
+                                -1
+                              )
+                            }
+                            className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="text-xs font-bold w-5 text-center">
+                            {item.qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCartQty(
+                                item.product.sku,
+                                item.monthlyAutoDelivery,
+                                1
+                              )
+                            }
+                            className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => updateCartQty(item.product.sku, -1)}
-                          className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="text-xs font-bold w-5 text-center">
-                          {item.qty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateCartQty(item.product.sku, 1)}
-                          className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
