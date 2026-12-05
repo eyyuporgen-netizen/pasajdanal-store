@@ -91,22 +91,32 @@ function wrapCanvasText(
   return lines;
 }
 
-function pickBestMp4MimeType(): string {
-  if (typeof MediaRecorder === "undefined") return "";
-  const candidates = [
+function pickBestVideoMimeType(): { mimeType: string; ext: string } {
+  if (typeof MediaRecorder === "undefined") {
+    return { mimeType: "", ext: "mp4" };
+  }
+  const mp4Candidates = [
     "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
     "video/mp4;codecs=avc1,mp4a.40.2",
-    "video/mp4;codecs=h264,aac",
+    "video/mp4;codecs=h264",
     "video/mp4",
-    "video/webm;codecs=vp9",
-    "video/webm",
   ];
-  for (const type of candidates) {
+  for (const type of mp4Candidates) {
     if (MediaRecorder.isTypeSupported(type)) {
-      return type;
+      return { mimeType: type, ext: "mp4" };
     }
   }
-  return "";
+  const webmCandidates = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+  ];
+  for (const type of webmCandidates) {
+    if (MediaRecorder.isTypeSupported(type)) {
+      return { mimeType: type, ext: "mp4" };
+    }
+  }
+  return { mimeType: "", ext: "mp4" };
 }
 
 export default function AnimationStudioPage() {
@@ -151,6 +161,7 @@ export default function AnimationStudioPage() {
   const [stageBanner, setStageBanner] = useState<string | null>(null);
 
   const stopRecordingRef = useRef(false);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
 
   const toggleLang = (code: StudioLang) => {
     setSelectedLangs((prev) => {
@@ -344,7 +355,7 @@ export default function AnimationStudioPage() {
     stopRecordingRef.current = false;
     setErrorMsg(null);
     setStageBanner(null);
-    setVideoProgressText("MP4 video birleştirme ve SRT altyazı hazırlanıyor...");
+    setVideoProgressText("Video birleştirme ve SRT altyazı hazırlanıyor...");
 
     try {
       const manifestRes = await fetch("/api/studio/export-video", {
@@ -378,47 +389,6 @@ export default function AnimationStudioPage() {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      // İlk kareyi kayıt başlamadan önce çiz ki siyah kare oluşmasın
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(0, 0, 1280, 720);
-
-      const canvasStream = canvas.captureStream(30);
-      const audioCtx =
-        typeof AudioContext !== "undefined" ? new AudioContext() : null;
-      const combinedTracks = [...canvasStream.getVideoTracks()];
-
-      let audioDest: MediaStreamAudioDestinationNode | null = null;
-      if (audioCtx) {
-        audioDest = audioCtx.createMediaStreamDestination();
-        combinedTracks.push(...audioDest.stream.getAudioTracks());
-      }
-
-      const stream = new MediaStream(combinedTracks);
-      const mimeType = pickBestMp4MimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, {
-            mimeType,
-            videoBitsPerSecond: 2_500_000,
-          })
-        : new MediaRecorder(stream, { videoBitsPerSecond: 2_500_000 });
-
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          chunks.push(ev.data);
-        }
-      };
-
-      const recordingDone = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => {
-          const outMime = mimeType.includes("mp4")
-            ? "video/mp4"
-            : mimeType || "video/mp4";
-          resolve(new Blob(chunks, { type: outMime }));
-        };
-      });
-
-      // Görselleri önceden yükle (varsa)
       const loadedImages: Record<number, HTMLImageElement> = {};
       for (const sc of scenes) {
         const previewUrl = renderByScene[sc.scene_number]?.preview_image_url;
@@ -435,18 +405,16 @@ export default function AnimationStudioPage() {
               img.src = previewUrl;
             });
           } catch {
-            // Görsel yoksa metin/karakter sahnesiyle devam et
+            // Görsel yoksa karakter kartıyla devam et
           }
         }
       }
 
-      // Aktif sahne bilgisini tut ve requestAnimationFrame ile sürekli kare üret
       let activeSceneIndex = 0;
       let activeSceneProgress = 0;
       let keepDrawing = true;
 
-      const drawFrame = () => {
-        if (!keepDrawing) return;
+      const renderSceneFrame = () => {
         const sc = scenes[activeSceneIndex] || scenes[0];
         const dialogue =
           previewLang === "tr"
@@ -457,7 +425,6 @@ export default function AnimationStudioPage() {
             ? sc.on_screen_concept_tr
             : sc.translations?.[previewLang]?.concept || sc.on_screen_concept_tr;
 
-        // Zengin degrade arka plan
         const grad = ctx.createLinearGradient(0, 0, 1280, 720);
         grad.addColorStop(0, "#0b1120");
         grad.addColorStop(0.55, "#172554");
@@ -465,40 +432,40 @@ export default function AnimationStudioPage() {
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, 1280, 720);
 
-        // Üst bilgi şeridi
-        ctx.fillStyle = "rgba(255,255,255,0.06)";
-        ctx.fillRect(50, 42, 1180, 96);
+        // Üst bilgi kutusu
+        ctx.fillStyle = "rgba(255,255,255,0.07)";
+        ctx.fillRect(50, 36, 1180, 92);
 
         ctx.fillStyle = "#fbbf24";
-        ctx.font = "bold 24px sans-serif";
+        ctx.font = "bold 23px sans-serif";
         ctx.fillText(
           `${titleTr}  •  Sahne #${sc.scene_number}/${scenes.length} (${sc.act_name})`,
           74,
-          82
+          74
         );
 
         ctx.fillStyle = "#38bdf8";
-        ctx.font = "bold 20px sans-serif";
+        ctx.font = "bold 19px sans-serif";
         ctx.fillText(
-          `Konuşan: ${sc.speaker}  •  Bölüm Süresi: ${sc.duration_sec} sn  •  Dil: ${previewLang.toUpperCase()}`,
+          `Konuşan: ${sc.speaker}  •  Süre: ${sc.duration_sec} sn  •  Dil: ${previewLang.toUpperCase()}`,
           74,
-          118
+          108
         );
 
-        // Sağ tarafta 3D önizleme görseli veya karakter kartı
+        // Sağ kart (3D önizleme görseli veya karakter bilgi kartı)
         const sceneImg = loadedImages[sc.scene_number];
         if (sceneImg) {
-          ctx.drawImage(sceneImg, 860, 165, 360, 360);
+          ctx.drawImage(sceneImg, 850, 155, 380, 340);
         } else {
           ctx.fillStyle =
             sc.speaker === "Çınar"
               ? "rgba(56, 189, 248, 0.16)"
               : "rgba(52, 211, 153, 0.16)";
-          ctx.fillRect(860, 165, 360, 360);
+          ctx.fillRect(850, 155, 380, 340);
 
           ctx.fillStyle = sc.speaker === "Çınar" ? "#38bdf8" : "#34d399";
-          ctx.font = "bold 36px sans-serif";
-          ctx.fillText(sc.speaker, 910, 250);
+          ctx.font = "bold 34px sans-serif";
+          ctx.fillText(sc.speaker, 882, 225);
 
           ctx.fillStyle = "#e2e8f0";
           ctx.font = "20px sans-serif";
@@ -506,48 +473,76 @@ export default function AnimationStudioPage() {
             sc.speaker === "Çınar"
               ? "8 Yaş Meraklı Kaşif"
               : "3D Mini Keşif Dostu";
-          ctx.fillText(roleNote, 910, 295);
+          ctx.fillText(roleNote, 882, 270);
 
-          ctx.fillStyle = "#94a3b8";
+          ctx.fillStyle = "#cbd5e1";
           ctx.font = "18px sans-serif";
-          ctx.fillText(`Aşama: ${sc.act_name}`, 910, 345);
-          ctx.fillText(`3D Pixar Sahne #${sc.scene_number}`, 910, 380);
+          ctx.fillText(`Bölüm Aşaması: ${sc.act_name}`, 882, 325);
+          ctx.fillText(`Sahne Numarası: #${sc.scene_number}`, 882, 360);
         }
 
-        // Ekran kavramı etiketi
+        // Sol ana içerik alanı
         ctx.fillStyle = "#34d399";
-        ctx.font = "bold 24px sans-serif";
-        ctx.fillText(`Ekran Kavramı: ${concept}`, 70, 205);
+        ctx.font = "bold 23px sans-serif";
+        ctx.fillText(`Ekran Kavramı: ${concept}`, 60, 190);
 
-        // Diyalog metni
         ctx.fillStyle = "#f8fafc";
-        ctx.font = "600 32px sans-serif";
+        ctx.font = "600 30px sans-serif";
         const wrappedLines = wrapCanvasText(ctx, dialogue, 750);
-        wrappedLines.slice(0, 6).forEach((line, idxLine) => {
-          ctx.fillText(line, 70, 270 + idxLine * 48);
+        wrappedLines.slice(0, 5).forEach((line, idxLine) => {
+          ctx.fillText(line, 60, 250 + idxLine * 46);
         });
 
-        // Alt ilerleme çubuğu (her karede hareket ederek video akışını canlı tutar)
+        // İlerleme çubuğu (kontrol çubuğunun üstünde net görünür alanda)
         const totalRatio =
           (activeSceneIndex + activeSceneProgress) / Math.max(1, scenes.length);
-        ctx.fillStyle = "rgba(255,255,255,0.14)";
-        ctx.fillRect(70, 615, 1140, 12);
+        ctx.fillStyle = "rgba(255,255,255,0.16)";
+        ctx.fillRect(60, 535, 1170, 12);
         ctx.fillStyle = "#fbbf24";
-        ctx.fillRect(70, 615, Math.round(1140 * Math.min(1, totalRatio)), 12);
+        ctx.fillRect(60, 535, Math.round(1170 * Math.min(1, totalRatio)), 12);
 
-        ctx.fillStyle = "#94a3b8";
+        ctx.fillStyle = "#cbd5e1";
         ctx.font = "18px sans-serif";
         ctx.fillText(
           `YouTube COPPA: Çocuklara Özel (6–9 Yaş)  •  ${episodeCode}`,
-          70,
-          668
+          60,
+          580
         );
-
-        requestAnimationFrame(drawFrame);
       };
 
-      requestAnimationFrame(drawFrame);
+      renderSceneFrame();
+
+      const canvasStream = canvas.captureStream(25);
+      const { mimeType, ext } = pickBestVideoMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(canvasStream, {
+            mimeType,
+            videoBitsPerSecond: 2_500_000,
+          })
+        : new MediaRecorder(canvasStream, { videoBitsPerSecond: 2_500_000 });
+
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          chunks.push(ev.data);
+        }
+      };
+
+      const recordingDone = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => {
+          const finalMime = mimeType || "video/webm";
+          resolve(new Blob(chunks, { type: finalMime }));
+        };
+      });
+
+      const loopFrames = () => {
+        if (!keepDrawing) return;
+        renderSceneFrame();
+        requestAnimationFrame(loopFrames);
+      };
+
       recorder.start(200);
+      requestAnimationFrame(loopFrames);
 
       for (let i = 0; i < scenes.length; i++) {
         if (stopRecordingRef.current) break;
@@ -555,59 +550,39 @@ export default function AnimationStudioPage() {
         const sc = scenes[i];
 
         setVideoProgressText(
-          `MP4 Birleştiriliyor: Sahne ${i + 1}/${scenes.length} (${
+          `Video Birleştiriliyor: Sahne ${i + 1}/${scenes.length} (${
             sc.act_name
           })...`
         );
 
-        const audioDataUrl = audioByScene[sc.scene_number]?.audio_url;
-        if (
-          audioDataUrl &&
-          audioDataUrl.startsWith("data:audio/") &&
-          audioCtx &&
-          audioDest
-        ) {
-          try {
-            const audioEl = new Audio(audioDataUrl);
-            const srcNode = audioCtx.createMediaElementSource(audioEl);
-            srcNode.connect(audioDest);
-            await audioEl.play();
-          } catch {
-            // Ses oynatma kısıtı varsa sessiz devam et
-          }
-        }
-
-        // Her sahne için ~350ms akıcı animasyon adımı (48 sahne = ~17 sn net video)
-        const steps = 7;
+        const steps = 6;
         for (let s = 1; s <= steps; s++) {
           if (stopRecordingRef.current) break;
           activeSceneProgress = s / steps;
-          await new Promise((r) => setTimeout(r, 50));
+          await new Promise((r) => setTimeout(r, 55));
         }
       }
 
       keepDrawing = false;
       if (recorder.state !== "inactive") {
+        recorder.requestData();
+        await new Promise((r) => setTimeout(r, 120));
         recorder.stop();
       }
 
       const blob = await recordingDone;
-      if (audioCtx) {
-        await audioCtx.close().catch(() => {});
-      }
-
       if (exportedVideoUrl) {
         URL.revokeObjectURL(exportedVideoUrl);
       }
 
       const url = URL.createObjectURL(blob);
-      setExportedVideoExt("mp4");
+      setExportedVideoExt(ext);
       setExportedVideoUrl(url);
       setStageBanner(
-        `${episodeCode} için ${scenes.length} sahnelik MP4 video dosyası (.mp4) ve SRT altyazısı oluşturuldu.`
+        `${episodeCode} için ${scenes.length} sahnelik video dosyası (.${ext}) ve SRT altyazısı oluşturuldu.`
       );
     } catch {
-      setErrorMsg("MP4 video birleştirme sırasında bir hata oluştu.");
+      setErrorMsg("Video birleştirme sırasında bir hata oluştu.");
     } finally {
       setBuildingVideo(false);
       setVideoProgressText(null);
@@ -964,9 +939,10 @@ export default function AnimationStudioPage() {
 
                 {exportedVideoUrl && (
                   <video
+                    ref={videoElRef}
                     controls
                     playsInline
-                    preload="metadata"
+                    preload="auto"
                     src={exportedVideoUrl}
                     className="w-full max-h-96 rounded-xl bg-black border border-white/10"
                   />
