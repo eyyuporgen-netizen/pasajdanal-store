@@ -1654,7 +1654,18 @@ export default function PasajdanalStorePage() {
         product={selectedProduct || activeProductForVoice || products[0] || null}
         locale={locale}
         onSubscriptionCreated={({ subscriptionCode, product, qty, chargeDay }) => {
-          addToCart(product, qty, true);
+          const matchedProduct =
+            products.find((p) => p.sku === product.sku) || {
+              id: product.sku,
+              sku: product.sku,
+              title: product.title,
+              barcode: "",
+              category: "Genel",
+              price: product.price,
+              stock: product.stock,
+              image_url: "",
+            };
+          addToCart(matchedProduct, qty, true);
           setKadirMessages((prev) => [
             ...prev,
             {
