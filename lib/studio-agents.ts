@@ -52,6 +52,18 @@ export interface SynthesizedSceneAudio {
   tts_status: "READY_MOCK" | "READY_AUDIO";
 }
 
+export interface RenderedSceneVisual {
+  scene_number: number;
+  act_name: ActName;
+  duration_sec: number;
+  visual_prompt_3d: string;
+  camera_note: string;
+  render_mode: "HYBRID_3D_ANIMATION" | "AI_IMAGE_READY";
+  video_url: string;
+  preview_image_url: string | null;
+  render_status: "RENDER_READY" | "ASSET_GENERATED";
+}
+
 export const STUDIO_CHARACTERS: Record<"cinar" | "pitircik", CharacterProfile> = {
   cinar: {
     key: "cinar",
@@ -321,6 +333,7 @@ export function runEpisodeOrchestratorAgent(params: {
       "VisualDirectorAgent",
       "LocalizationAgent",
       "VoiceAudioAgent",
+      "SceneRenderAgent",
       "YoutubeCoppaPublishAgent",
     ],
     youtubeCompliance: {
@@ -406,6 +419,79 @@ export async function runVoiceAudioAgent(params: {
       estimated_speech_sec: estimatedSpeechSec,
       audio_url: audioUrl,
       tts_status: ttsStatus,
+    });
+  }
+
+  return results;
+}
+
+// 7. AGENT: 3D Pixar Görsel / Video Sahne Üretim Agentı
+export async function runSceneRenderAgent(params: {
+  episodeCode: string;
+  scenes: Array<{
+    scene_number: number;
+    act_name: ActName;
+    duration_sec: number;
+    visual_prompt_3d: string;
+    camera_note: string;
+  }>;
+}): Promise<RenderedSceneVisual[]> {
+  const openAiKey = process.env.OPENAI_API_KEY;
+  const results: RenderedSceneVisual[] = [];
+
+  for (const sc of params.scenes) {
+    let previewImageUrl: string | null = null;
+    let renderStatus: "RENDER_READY" | "ASSET_GENERATED" = "RENDER_READY";
+
+    // İsteğe bağlı: OPENAI_API_KEY tanımlıysa sahne için 3D Pixar önizleme karesi üret
+    if (openAiKey) {
+      try {
+        const imgRes = await fetch(
+          "https://api.openai.com/v1/images/generations",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${openAiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "gpt-image-1",
+              prompt: sc.visual_prompt_3d.slice(0, 900),
+              size: "1024x1024",
+            }),
+          }
+        );
+
+        if (imgRes.ok) {
+          const imgData = await imgRes.json();
+          const first = imgData?.data?.[0];
+          if (first?.url) {
+            previewImageUrl = String(first.url);
+            renderStatus = "ASSET_GENERATED";
+          } else if (first?.b64_json) {
+            previewImageUrl = `data:image/png;base64,${first.b64_json}`;
+            renderStatus = "ASSET_GENERATED";
+          }
+        }
+      } catch {
+        // Harici görsel servisine ulaşılamazsa güvenli render paketine düş
+      }
+    }
+
+    const videoUrl = `studio-render://${params.episodeCode || "EP-3D"}/scene-${
+      sc.scene_number
+    }.mp4`;
+
+    results.push({
+      scene_number: sc.scene_number,
+      act_name: sc.act_name,
+      duration_sec: sc.duration_sec,
+      visual_prompt_3d: sc.visual_prompt_3d,
+      camera_note: sc.camera_note,
+      render_mode: "HYBRID_3D_ANIMATION",
+      video_url: videoUrl,
+      preview_image_url: previewImageUrl,
+      render_status: renderStatus,
     });
   }
 
