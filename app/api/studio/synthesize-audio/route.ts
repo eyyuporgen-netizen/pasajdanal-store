@@ -21,7 +21,6 @@ export async function POST(req: NextRequest) {
       : "tr";
 
     const incomingScenes = Array.isArray(body?.scenes) ? body.scenes : [];
-
     let scenesToProcess = incomingScenes;
 
     if (scenesToProcess.length === 0 && episodeCode) {
@@ -50,15 +49,13 @@ export async function POST(req: NextRequest) {
 
     if (episodeCode) {
       for (const item of synthesized) {
-        const updatePayload: Record<string, any> = {
-          audio_url:
-            item.audio_url ||
-            `studio-audio://${episodeCode}/${language}/scene-${item.scene_number}.mp3`,
-        };
-
         await supabaseAdmin
           .from("animation_scenes")
-          .update(updatePayload)
+          .update({
+            audio_url:
+              item.audio_url ||
+              `studio-audio://${episodeCode}/${language}/scene-${item.scene_number}.mp3`,
+          })
           .eq("episode_code", episodeCode)
           .eq("scene_number", item.scene_number);
       }
