@@ -13,7 +13,11 @@ import {
   CheckCircle2,
   Layers,
 } from "lucide-react";
-import { STUDIO_CHARACTERS, StudioLang, StudioTheme } from "@/lib/studio-agents";
+import {
+  STUDIO_CHARACTERS,
+  StudioLang,
+  StudioTheme,
+} from "@/lib/studio-agents";
 
 interface StudioSceneItem {
   scene_number: number;
@@ -30,6 +34,12 @@ interface StudioSceneItem {
     { dialogue: string; concept: string }
   >;
   approval_status?: string;
+}
+
+interface SceneAudioMeta {
+  audio_url: string | null;
+  estimated_speech_sec: number;
+  tts_status: string;
 }
 
 const THEMES: StudioTheme[] = [
@@ -58,12 +68,16 @@ export default function AnimationStudioPage() {
   const [actFilter, setActFilter] = useState<string>("ALL");
 
   const [generating, setGenerating] = useState(false);
+  const [synthesizingAudio, setSynthesizingAudio] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [episodeCode, setEpisodeCode] = useState<string | null>(null);
   const [titleTr, setTitleTr] = useState<string>("");
   const [synopsisTr, setSynopsisTr] = useState<string>("");
   const [totalDurationSec, setTotalDurationSec] = useState<number>(480);
   const [scenes, setScenes] = useState<StudioSceneItem[]>([]);
+  const [audioByScene, setAudioByScene] = useState<
+    Record<number, SceneAudioMeta>
+  >({});
   const [stageBanner, setStageBanner] = useState<string | null>(null);
 
   const toggleLang = (code: StudioLang) => {
@@ -85,6 +99,7 @@ export default function AnimationStudioPage() {
     setGenerating(true);
     setErrorMsg(null);
     setStageBanner(null);
+    setAudioByScene({});
 
     try {
       const res = await fetch("/api/studio/generate-episode", {
@@ -118,6 +133,49 @@ export default function AnimationStudioPage() {
     }
   }
 
+  async function handleSynthesizeAudio() {
+    if (!episodeCode || scenes.length === 0 || synthesizingAudio) return;
+    setSynthesizingAudio(true);
+    setErrorMsg(null);
+    setStageBanner(null);
+
+    try {
+      const res = await fetch("/api/studio/synthesize-audio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          episode_code: episodeCode,
+          language: previewLang,
+          scenes,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || "Seslendirme başlatılamadı.");
+        return;
+      }
+
+      const map: Record<number, SceneAudioMeta> = {};
+      for (const item of data.audioItems || []) {
+        map[item.scene_number] = {
+          audio_url: item.audio_url,
+          estimated_speech_sec: item.estimated_speech_sec,
+          tts_status: item.tts_status,
+        };
+      }
+
+      setAudioByScene(map);
+      setStageBanner(
+        `${data.totalScenesSynthesized} sahne için (${previewLang.toUpperCase()}) seslendirme zamanlaması hazırlandı (Tahmini konuşma süresi: ${data.totalEstimatedSpeechSec} sn).`
+      );
+    } catch {
+      setErrorMsg("Seslendirme servisine ulaşılamadı.");
+    } finally {
+      setSynthesizingAudio(false);
+    }
+  }
+
   const visibleScenes = useMemo(() => {
     if (actFilter === "ALL") return scenes;
     return scenes.filter((s) => s.act_name === actFilter);
@@ -142,7 +200,7 @@ export default function AnimationStudioPage() {
                 3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                5 AI Agent Hattı • 3D Pixar Tarzı • Önce Türkçe, Sonra Çok Dilli
+                5+1 AI Agent Hattı • 3D Pixar Tarzı • Önce Türkçe, Sonra Çok Dilli
               </p>
             </div>
           </div>
@@ -157,7 +215,6 @@ export default function AnimationStudioPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6 text-xs">
-        {/* Sabit Karakter Evreni (Çınar & Pıtırcık) */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {Object.values(STUDIO_CHARACTERS).map((char) => (
             <div
@@ -185,7 +242,6 @@ export default function AnimationStudioPage() {
           ))}
         </section>
 
-        {/* 8 Dakikalık Bölüm Üretim Formu */}
         <form
           onSubmit={handleGenerateEpisode}
           className="rounded-3xl bg-slate-900 border border-white/10 p-5 sm:p-6 space-y-4"
@@ -193,7 +249,9 @@ export default function AnimationStudioPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-amber-300 font-extrabold text-xs">
               <Sparkles className="w-4 h-4" />
-              <span>8 Dakikalık (480 sn) Bölüm Senaryo & Sahne Agentlarını Çalıştır</span>
+              <span>
+                8 Dakikalık (480 sn) Bölüm Senaryo & Sahne Agentlarını Çalıştır
+              </span>
             </span>
             <span className="text-[11px] text-slate-400">
               Curriculum → Script → Visual Director → Localization
@@ -276,7 +334,6 @@ export default function AnimationStudioPage() {
           )}
         </form>
 
-        {/* Üretilen Bölüm Özeti & Sonraki Adım (Ses + 3D Sahne Üretimi) */}
         {scenes.length > 0 && (
           <section className="space-y-4">
             <div className="rounded-2xl bg-slate-900 border border-white/10 p-5 flex flex-wrap items-center justify-between gap-4">
@@ -296,15 +353,16 @@ export default function AnimationStudioPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    setStageBanner(
-                      "Sonraki Adım Hazır: Türkçe ve çok dilli seslendirme (TTS) agentı sahne diyalogları için kuyruğa alındı."
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
+                  onClick={handleSynthesizeAudio}
+                  disabled={synthesizingAudio}
+                  className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
                 >
                   <Volume2 className="w-4 h-4" />
-                  <span>Seslendirme (TTS) Adımına Geç</span>
+                  <span>
+                    {synthesizingAudio
+                      ? "Sesler Hazırlanıyor..."
+                      : "Seslendirme (TTS) Adımına Geç"}
+                  </span>
                 </button>
 
                 <button
@@ -329,7 +387,6 @@ export default function AnimationStudioPage() {
               </div>
             )}
 
-            {/* Bölüm Filtresi & Önizleme Dili */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Layers className="w-4 h-4 text-slate-400 mr-1" />
@@ -352,7 +409,9 @@ export default function AnimationStudioPage() {
               </div>
 
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">Önizleme Dili:</span>
+                <span className="text-[11px] text-slate-400">
+                  Önizleme Dili:
+                </span>
                 {ALL_LANGS.map((lng) => (
                   <button
                     key={lng.code}
@@ -370,7 +429,6 @@ export default function AnimationStudioPage() {
               </div>
             </div>
 
-            {/* Sahne Listesi */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {visibleScenes.map((sc) => {
                 const localizedText =
@@ -382,6 +440,7 @@ export default function AnimationStudioPage() {
                     ? sc.on_screen_concept_tr
                     : sc.translations?.[previewLang]?.concept ||
                       sc.on_screen_concept_tr;
+                const audioMeta = audioByScene[sc.scene_number];
 
                 return (
                   <div
@@ -409,6 +468,25 @@ export default function AnimationStudioPage() {
                     <p className="text-slate-100 leading-relaxed">
                       {localizedText}
                     </p>
+
+                    {audioMeta && (
+                      <div className="rounded-xl bg-sky-950/50 border border-sky-400/25 p-2.5 space-y-1.5 text-[11px]">
+                        <div className="flex items-center justify-between text-sky-200 font-bold">
+                          <span>
+                            Ses Durumu: {audioMeta.tts_status} • Tahmini
+                            Konuşma: {audioMeta.estimated_speech_sec} sn
+                          </span>
+                        </div>
+                        {audioMeta.audio_url &&
+                          audioMeta.audio_url.startsWith("data:audio/") && (
+                            <audio
+                              controls
+                              src={audioMeta.audio_url}
+                              className="w-full h-8"
+                            />
+                          )}
+                      </div>
+                    )}
 
                     <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-1 text-[11px] text-slate-400">
                       <p>
