@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import {
   Sparkles,
   Film,
@@ -15,6 +15,9 @@ import {
   RefreshCw,
   UploadCloud,
   Download,
+  Clapperboard,
+  FileText,
+  Square,
 } from "lucide-react";
 import {
   STUDIO_CHARACTERS,
@@ -66,6 +69,28 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "ar", label: "العربية" },
 ];
 
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+
+  for (const w of words) {
+    const test = current ? `${current} ${w}` : w;
+    if (ctx.measureText(test).width <= maxWidth) {
+      current = test;
+    } else {
+      if (current) lines.push(current);
+      current = w;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
 export default function AnimationStudioPage() {
   const [theme, setTheme] = useState<StudioTheme>("Doğa & Hayvanlar");
   const [topic, setTopic] = useState("Arılar Neden Çiçeklerden Vazgeçmez?");
@@ -83,6 +108,10 @@ export default function AnimationStudioPage() {
   const [renderingScenes, setRenderingScenes] = useState(false);
   const [renderingSceneNo, setRenderingSceneNo] = useState<number | null>(null);
   const [publishingYoutube, setPublishingYoutube] = useState(false);
+  const [buildingVideo, setBuildingVideo] = useState(false);
+  const [videoProgressText, setVideoProgressText] = useState<string | null>(
+    null
+  );
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [episodeCode, setEpisodeCode] = useState<string | null>(null);
@@ -98,7 +127,12 @@ export default function AnimationStudioPage() {
   >({});
   const [publishResult, setPublishResult] =
     useState<YoutubePublishResult | null>(null);
+  const [srtContent, setSrtContent] = useState<string | null>(null);
+  const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
+  const [exportedVideoExt, setExportedVideoExt] = useState<string>("webm");
   const [stageBanner, setStageBanner] = useState<string | null>(null);
+
+  const stopRecordingRef = useRef(false);
 
   const toggleLang = (code: StudioLang) => {
     setSelectedLangs((prev) => {
@@ -122,6 +156,8 @@ export default function AnimationStudioPage() {
     setAudioByScene({});
     setRenderByScene({});
     setPublishResult(null);
+    setSrtContent(null);
+    setExportedVideoUrl(null);
 
     try {
       const res = await fetch("/api/studio/generate-episode", {
@@ -284,6 +320,230 @@ export default function AnimationStudioPage() {
     }
   }
 
+  async function handleBuildAndExportVideo() {
+    if (!episodeCode || scenes.length === 0 || buildingVideo) return;
+    setBuildingVideo(true);
+    stopRecordingRef.current = false;
+    setErrorMsg(null);
+    setStageBanner(null);
+    setVideoProgressText("Video birleştirme manifesti ve SRT hazırlanıyor...");
+
+    try {
+      const manifestRes = await fetch("/api/studio/export-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          episode_code: episodeCode,
+          language: previewLang,
+          title_tr: titleTr,
+          scenes,
+          audioByScene,
+          renderByScene,
+        }),
+      });
+
+      const manifestData = await manifestRes.json();
+      if (manifestRes.ok && manifestData?.srtContent) {
+        setSrtContent(manifestData.srtContent);
+      }
+
+      if (typeof MediaRecorder === "undefined") {
+        setStageBanner(
+          "Tarayıcıda MediaRecorder desteklenmiyor; SRT altyazı ve JSON paket hazırlandı."
+        );
+        return;
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = 1280;
+      canvas.height = 720;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const canvasStream = canvas.captureStream(24);
+      const audioCtx =
+        typeof AudioContext !== "undefined" ? new AudioContext() : null;
+      const combinedTracks = [...canvasStream.getVideoTracks()];
+
+      let audioDest: MediaStreamAudioDestinationNode | null = null;
+      if (audioCtx) {
+        audioDest = audioCtx.createMediaStreamDestination();
+        combinedTracks.push(...audioDest.stream.getAudioTracks());
+      }
+
+      const stream = new MediaStream(combinedTracks);
+      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : MediaRecorder.isTypeSupported("video/webm")
+        ? "video/webm"
+        : "";
+
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const recordingDone = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => {
+          const finalType = mimeType || "video/webm";
+          resolve(new Blob(chunks, { type: finalType }));
+        };
+      });
+
+      recorder.start(250);
+
+      // Hızlı önizleme/örnek video üretimi için sahne başına akıcı kare süresi (en fazla 12 sahne veya tüm sahneler hızlandırılmış)
+      const scenesToRecord = scenes;
+      for (let i = 0; i < scenesToRecord.length; i++) {
+        if (stopRecordingRef.current) break;
+
+        const sc = scenesToRecord[i];
+        const dialogue =
+          previewLang === "tr"
+            ? sc.dialogue_tr
+            : sc.translations?.[previewLang]?.dialogue || sc.dialogue_tr;
+        const concept =
+          previewLang === "tr"
+            ? sc.on_screen_concept_tr
+            : sc.translations?.[previewLang]?.concept || sc.on_screen_concept_tr;
+
+        setVideoProgressText(
+          `Sahne ${i + 1}/${scenesToRecord.length} birleştiriliyor (${
+            sc.act_name
+          })...`
+        );
+
+        // Arka plan 3D sahne kartı çizimi
+        const grad = ctx.createLinearGradient(0, 0, 1280, 720);
+        grad.addColorStop(0, "#0f172a");
+        grad.addColorStop(1, "#1e293b");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 1280, 720);
+
+        // Görsel önizleme varsa çiz
+        const previewUrl = renderByScene[sc.scene_number]?.preview_image_url;
+        if (previewUrl) {
+          try {
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            await new Promise<void>((resImg) => {
+              img.onload = () => {
+                ctx.drawImage(img, 860, 140, 340, 340);
+                resImg();
+              };
+              img.onerror = () => resImg();
+              img.src = previewUrl;
+            });
+          } catch {
+            // Görsel yüklenemezse metin sahnesiyle devam et
+          }
+        }
+
+        // Başlık ve sahne rozeti
+        ctx.fillStyle = "#fbbf24";
+        ctx.font = "bold 24px sans-serif";
+        ctx.fillText(
+          `${titleTr}  •  Sahne #${sc.scene_number} (${sc.act_name})`,
+          70,
+          80
+        );
+
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "bold 22px sans-serif";
+        ctx.fillText(
+          `Konuşan: ${sc.speaker}  •  Süre: ${sc.duration_sec} sn  •  Dil: ${previewLang.toUpperCase()}`,
+          70,
+          125
+        );
+
+        ctx.fillStyle = "#34d399";
+        ctx.font = "bold 24px sans-serif";
+        ctx.fillText(`Ekran Kavramı: ${concept}`, 70, 195);
+
+        // Diyalog metni
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "600 32px sans-serif";
+        const wrappedLines = wrapCanvasText(ctx, dialogue, 760);
+        wrappedLines.slice(0, 6).forEach((line, idxLine) => {
+          ctx.fillText(line, 70, 265 + idxLine * 46);
+        });
+
+        // Alt COPPA & zaman bilgisi
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "18px sans-serif";
+        ctx.fillText(
+          `YouTube COPPA: Çocuklara Özel (6–9 Yaş)  •  ${episodeCode}`,
+          70,
+          665
+        );
+
+        // Eğer sahne için gerçek data:audio varsa oynatmayı dene
+        const audioDataUrl = audioByScene[sc.scene_number]?.audio_url;
+        if (
+          audioDataUrl &&
+          audioDataUrl.startsWith("data:audio/") &&
+          audioCtx &&
+          audioDest
+        ) {
+          try {
+            const audioEl = new Audio(audioDataUrl);
+            const srcNode = audioCtx.createMediaElementSource(audioEl);
+            srcNode.connect(audioDest);
+            await audioEl.play();
+          } catch {
+            // Otomatik oynatma engellenirse sessiz devam et
+          }
+        }
+
+        // Her sahneyi stüdyo önizleme karesi olarak kaydet (48 sahne için ~240ms/sahne => ~11.5 sn)
+        await new Promise((r) => setTimeout(r, 240));
+      }
+
+      if (recorder.state !== "inactive") {
+        recorder.stop();
+      }
+
+      const blob = await recordingDone;
+      if (audioCtx) {
+        await audioCtx.close().catch(() => {});
+      }
+
+      const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+      const url = URL.createObjectURL(blob);
+      setExportedVideoExt(ext);
+      setExportedVideoUrl(url);
+      setStageBanner(
+        `${episodeCode} için ${scenesToRecord.length} sahnelik video dosyası (.${ext}) ve SRT altyazısı oluşturuldu. Aşağıdan indirebilirsin.`
+      );
+    } catch {
+      setErrorMsg("Video birleştirme sırasında bir hata oluştu.");
+    } finally {
+      setBuildingVideo(false);
+      setVideoProgressText(null);
+    }
+  }
+
+  function handleStopVideoBuild() {
+    stopRecordingRef.current = true;
+  }
+
+  function handleDownloadSrt() {
+    if (!srtContent || !episodeCode) return;
+    const blob = new Blob([srtContent], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${episodeCode.toLowerCase()}-${previewLang}.srt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
   function handleDownloadEpisodePackage() {
     if (!episodeCode || scenes.length === 0) return;
 
@@ -297,6 +557,7 @@ export default function AnimationStudioPage() {
       totalDurationSec,
       previewLang,
       youtubeDraft: publishResult,
+      srtContent,
       scenes: scenes.map((sc) => ({
         ...sc,
         audio: audioByScene[sc.scene_number] || null,
@@ -538,6 +799,26 @@ export default function AnimationStudioPage() {
                   </span>
                 </button>
 
+                {!buildingVideo ? (
+                  <button
+                    type="button"
+                    onClick={handleBuildAndExportVideo}
+                    className="inline-flex items-center gap-1.5 bg-violet-400 hover:bg-violet-300 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
+                  >
+                    <Clapperboard className="w-4 h-4" />
+                    <span>Videoyu Birleştir & İndir</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStopVideoBuild}
+                    className="inline-flex items-center gap-1.5 bg-rose-500 hover:bg-rose-400 text-white font-extrabold px-4 py-2.5 rounded-xl transition"
+                  >
+                    <Square className="w-4 h-4" />
+                    <span>Birleştirmeyi Bitir</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleDownloadEpisodePackage}
@@ -549,10 +830,60 @@ export default function AnimationStudioPage() {
               </div>
             </div>
 
+            {videoProgressText && (
+              <div className="rounded-xl bg-violet-500/15 border border-violet-400/30 text-violet-200 px-4 py-3 font-bold">
+                {videoProgressText}
+              </div>
+            )}
+
             {stageBanner && (
               <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 px-4 py-3 flex items-center gap-2 font-bold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>{stageBanner}</span>
+              </div>
+            )}
+
+            {(exportedVideoUrl || srtContent) && (
+              <div className="rounded-2xl bg-slate-900 border border-violet-400/30 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-black text-white">
+                    Birleştirilmiş Video ve Altyazı Çıktısı
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {exportedVideoUrl && (
+                      <a
+                        href={exportedVideoUrl}
+                        download={`${(
+                          episodeCode || "bolum"
+                        ).toLowerCase()}-${previewLang}.${exportedVideoExt}`}
+                        className="inline-flex items-center gap-1.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold px-4 py-2 rounded-xl transition"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>
+                          Videoyu İndir (.{exportedVideoExt.toUpperCase()})
+                        </span>
+                      </a>
+                    )}
+                    {srtContent && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadSrt}
+                        className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-white/15 font-extrabold px-4 py-2 rounded-xl transition"
+                      >
+                        <FileText className="w-4 h-4" />
+                        <span>Altyazıyı İndir (.SRT)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {exportedVideoUrl && (
+                  <video
+                    controls
+                    src={exportedVideoUrl}
+                    className="w-full max-h-96 rounded-xl bg-black border border-white/10"
+                  />
+                )}
               </div>
             )}
 
