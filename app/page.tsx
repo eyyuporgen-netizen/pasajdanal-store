@@ -252,7 +252,7 @@ function inferTextLocale(
   if (/[çğıöşüÇĞİÖŞÜ]/.test(clean)) return "tr";
   const lower = clean.toLowerCase();
   if (
-    /\b(hello|hi|product|price|order|help|shipping|support|how are you)\b/i.test(
+    /\b(hello|hi|product|price|order|help|shipping|support|how are you|cart|add)\b/i.test(
       lower
     )
   )
@@ -260,6 +260,53 @@ function inferTextLocale(
   if (/\b(hallo|produkt|preis|bestellung|hilfe|versand)\b/i.test(lower))
     return "de";
   return fallback;
+}
+
+function parseQuantityFromCommand(text: string): number | null {
+  const lower = (text || "").toLowerCase();
+  const isCartCommand =
+    /sepet|adet|tane|ekle|cart|add|stück|سلة|أضف|قطعة/i.test(lower);
+  if (!isCartCommand) return null;
+
+  const numMatch = lower.match(/\b([1-9]|[1-9][0-9])\b/);
+  if (numMatch) {
+    const parsed = parseInt(numMatch[1], 10);
+    if (!isNaN(parsed) && parsed > 0) return parsed;
+  }
+
+  const wordMap: Record<string, number> = {
+    bir: 1,
+    iki: 2,
+    üç: 3,
+    dört: 4,
+    beş: 5,
+    altı: 6,
+    yedi: 7,
+    sekiz: 8,
+    dokuz: 9,
+    on: 10,
+    one: 1,
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    eins: 1,
+    zwei: 2,
+    drei: 3,
+    vier: 4,
+    fünf: 5,
+    واحد: 1,
+    اثنين: 2,
+    ثلاثة: 3,
+    أربعة: 4,
+    خمسة: 5,
+  };
+
+  for (const [word, val] of Object.entries(wordMap)) {
+    if (new RegExp(`\\b${word}\\b`, "i").test(lower)) return val;
+  }
+
+  return 1;
 }
 
 export default function PasajdanalStorePage() {
@@ -270,6 +317,8 @@ export default function PasajdanalStorePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [selectedProduct, setSelectedProduct] =
+    useState<StoreProductItem | null>(null);
+  const [activeProductForVoice, setActiveProductForVoice] =
     useState<StoreProductItem | null>(null);
   const [cart, setCart] = useState<
     Array<{ product: StoreProductItem; qty: number }>
@@ -326,13 +375,13 @@ export default function PasajdanalStorePage() {
   const getKadirGreeting = (loc: SupportedLocale) => {
     switch (loc) {
       case "en":
-        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support agent (PASAJDANAL LLC USA). Ask me anything about products, 3D hologram view, or your order in any language.";
+        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support assistant. Ask me anything about products, 3D hologram view, photo search, voice cart commands, or callback requests.";
       case "de":
-        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL (PASAJDANAL LLC USA). Fragen Sie mich in jeder Sprache nach Produkten, 3D-Hologramm oder Bestellungen.";
+        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL. Fragen Sie mich nach Produkten, 3D-Hologramm, Fotosuche, Sprachbefehlen für den Warenkorb oder Rückrufanfragen.";
       case "ar":
-        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL (PASAJDANAL LLC USA). اسألني بأي لغة عن المنتجات أو العرض ثلاثي الأبعاد الهولوغرافي أو طلبك.";
+        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL. اسألني عن المنتجات أو العرض الهولوغرافي ثلاثي الأبعاد أو البحث بالصورة أو الإضافة الصوتية للسلة.";
       default:
-        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka alışveriş ve destek asistanıyım (PASAJDANAL LLC USA). Hangi dilde sorarsan o dilde yanıtlarım; ürün, 3D hologram inceleme veya talep kaydı için buradayım.";
+        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka asistanıyım. Sitedeki ürünler, 3D hologram görünümü, görsel tarama, sesli komutla sepete adet ekleme veya destek talebi hakkında bana sorabilirsin.";
     }
   };
 
@@ -431,7 +480,6 @@ export default function PasajdanalStorePage() {
       if (chosenMaleVoice) {
         utter.voice = chosenMaleVoice;
       }
-      // Tüm dillerde erkek ses tonu karakteristiğini korumak için doğal düşük pitch
       utter.pitch = 0.86;
       utter.rate = 1.0;
       utter.onstart = () => setIsSpeaking(true);
@@ -610,18 +658,22 @@ export default function PasajdanalStorePage() {
     return buildStoreJsonLd(seoList, locale);
   }, [filteredProducts, reviewStatsBySku, locale]);
 
-  const addToCart = (product: StoreProductItem) => {
-    if (product.stock <= 0) return;
+  const addToCart = (product: StoreProductItem, quantity = 1) => {
+    if (!product || product.stock <= 0) return;
+    const safeQty = Math.max(1, Math.min(product.stock, quantity));
     setCart((prev) => {
       const found = prev.find((item) => item.product.sku === product.sku);
       if (found) {
         return prev.map((item) =>
           item.product.sku === product.sku
-            ? { ...item, qty: item.qty + 1 }
+            ? {
+                ...item,
+                qty: Math.min(product.stock, item.qty + safeQty),
+              }
             : item
         );
       }
-      return [...prev, { product, qty: 1 }];
+      return [...prev, { product, qty: safeQty }];
     });
   };
 
@@ -639,11 +691,162 @@ export default function PasajdanalStorePage() {
 
   const handleOpenProductModal = (prod: StoreProductItem) => {
     setSelectedProduct(prod);
+    setActiveProductForVoice(prod);
     setView3DEnabled(true);
     setHologramMode(true);
     setZoom3D(1.04);
     setRotate3D({ x: 12, y: -20 });
     setAutoSpin3D(true);
+  };
+
+  const processKadirQuery = async (
+    rawQuery: string,
+    targetLang: SupportedLocale,
+    imgPayload?: { name: string; dataUrl: string } | null
+  ) => {
+    const cleanText =
+      rawQuery ||
+      (targetLang === "en"
+        ? `Attached image: ${imgPayload?.name}`
+        : `Görsel eklendi: ${imgPayload?.name}`);
+
+    const userMsg: KadirMessage = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      content: cleanText,
+      imagePreview: imgPayload?.dataUrl,
+    };
+
+    const nextHistory = [...kadirMessages, userMsg];
+    setKadirMessages(nextHistory);
+    setKadirThinking(true);
+
+    // 1. Seçili ürün varsa ve sesli/yazılı sepete adet ekleme komutu verilmişse doğrudan uygula
+    const requestedQty = parseQuantityFromCommand(cleanText);
+    const targetProd =
+      activeProductForVoice ||
+      selectedProduct ||
+      products.find((p) =>
+        cleanText.toLowerCase().includes(p.title.toLowerCase().slice(0, 12))
+      ) ||
+      null;
+
+    if (requestedQty && targetProd) {
+      addToCart(targetProd, requestedQty);
+      const prodName = translateProductTitle(targetProd.title, targetLang);
+      const cartMsg =
+        targetLang === "en"
+          ? `Added ${requestedQty} x "${prodName}" to your cart.`
+          : targetLang === "de"
+          ? `${requestedQty} x "${prodName}" wurde in Ihren Warenkorb gelegt.`
+          : targetLang === "ar"
+          ? `تمت إضافة ${requestedQty} من "${prodName}" إلى السلة.`
+          : `"${prodName}" ürününden ${requestedQty} adet sepete eklendi.`;
+
+      setKadirMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now() + 1}`, role: "assistant", content: cartMsg },
+      ]);
+      speakKadirText(cartMsg, targetLang);
+      setKadirThinking(false);
+      return;
+    }
+
+    // 2. Katalog + Gemini / Site Ajanı API çağrısı
+    try {
+      const res = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: cleanText,
+          locale: targetLang,
+          currency: LOCALE_CONFIGS[targetLang].currency,
+          imageDataUrl: imgPayload?.dataUrl || "",
+          selectedProduct: targetProd
+            ? {
+                title: translateProductTitle(targetProd.title, targetLang),
+                sku: targetProd.sku,
+                price: formatLocalizedPrice(targetProd.price, targetLang),
+                stock: targetProd.stock,
+              }
+            : null,
+          messages: nextHistory.slice(-8),
+          catalog: products.slice(0, 100).map((p) => ({
+            title: translateProductTitle(p.title, targetLang),
+            sku: p.sku,
+            barcode: p.barcode,
+            price: formatLocalizedPrice(p.price, targetLang),
+            category: translateCategoryLabel(p.category, targetLang),
+            stock: p.stock,
+          })),
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const responseLang: SupportedLocale =
+          data?.detectedLocale &&
+          LOCALE_CONFIGS[data.detectedLocale as SupportedLocale]
+            ? (data.detectedLocale as SupportedLocale)
+            : targetLang;
+        const replyText = String(
+          data?.reply || data?.message || data?.answer || ""
+        ).trim();
+
+        if (replyText) {
+          setKadirMessages((prev) => [
+            ...prev,
+            {
+              id: `a-${Date.now() + 1}`,
+              role: "assistant",
+              content: replyText,
+            },
+          ]);
+          speakKadirText(replyText, responseLang);
+          setKadirThinking(false);
+          return;
+        }
+      }
+    } catch {
+      // Yerel katalog yanıtına düş
+    }
+
+    const qLower = cleanText.toLowerCase();
+    const matched = products.filter((p) => {
+      const trTitle = translateProductTitle(p.title, targetLang).toLowerCase();
+      return (
+        p.title.toLowerCase().includes(qLower) ||
+        trTitle.includes(qLower) ||
+        p.category.toLowerCase().includes(qLower)
+      );
+    });
+
+    const fallbackReply =
+      matched.length > 0
+        ? matched
+            .slice(0, 4)
+            .map(
+              (m) =>
+                `• ${translateProductTitle(m.title, targetLang)} — ${formatLocalizedPrice(
+                  m.price,
+                  targetLang
+                )} (Stok: ${m.stock})`
+            )
+            .join("\n")
+        : targetLang === "en"
+        ? "I searched the PASAJDANAL catalog and site tools. Ask me about any product, 3D hologram view, photo search, or voice cart commands."
+        : "PASAJDANAL kataloğu ve site araçlarında taradım. Ürünler, 3D hologram görünümü, görsel tarama veya sesli sepete adet ekleme hakkında dilediğini sorabilirsin.";
+
+    setKadirMessages((prev) => [
+      ...prev,
+      {
+        id: `a-${Date.now() + 1}`,
+        role: "assistant",
+        content: fallbackReply,
+      },
+    ]);
+    speakKadirText(fallbackReply, targetLang);
+    setKadirThinking(false);
   };
 
   const handlePhotoSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -659,20 +862,13 @@ export default function PasajdanalStorePage() {
     reader.onload = () => {
       const dataUrl =
         typeof reader.result === "string" ? reader.result : undefined;
-      const msgText =
+      void processKadirQuery(
         locale === "tr"
-          ? `"${file.name}" görseliyle katalogda "${baseName}" için arama yaptım. İstersen detay yazabilirsin.`
-          : `Searched the catalog for "${baseName}" using "${file.name}".`;
-      setKadirMessages((prev) => [
-        ...prev,
-        {
-          id: `photo-${Date.now()}`,
-          role: "assistant",
-          content: msgText,
-          imagePreview: dataUrl,
-        },
-      ]);
-      speakKadirText(msgText, locale);
+          ? `Bu görseli sitede tara ve ürün özelliklerini anlat: ${baseName}`
+          : `Scan this image on the site and explain product features: ${baseName}`,
+        locale,
+        dataUrl ? { name: file.name, dataUrl } : null
+      );
     };
     reader.readAsDataURL(file);
     e.target.value = "";
@@ -727,15 +923,15 @@ export default function PasajdanalStorePage() {
       recognition.onend = () => setIsListening(false);
       recognition.onerror = () => setIsListening(false);
       recognition.onresult = (event: any) => {
-        const transcript = event.results?.[0]?.[0]?.transcript || "";
+        const transcript = String(event.results?.[0]?.[0]?.transcript || "").trim();
         if (transcript) {
           const detected = inferTextLocale(transcript, locale);
           if (detected !== locale) {
             handleLocaleChange(detected);
           }
-          setKadirInput((prev) =>
-            prev ? `${prev} ${transcript}` : transcript
-          );
+          setIsKadirOpen(true);
+          void processKadirQuery(transcript, detected, attachedKadirImage);
+          setAttachedKadirImage(null);
         }
       };
       recognition.start();
@@ -750,103 +946,14 @@ export default function PasajdanalStorePage() {
     const imgToSend = attachedKadirImage;
     if ((!text && !imgToSend) || kadirThinking) return;
 
-    const finalUserText =
-      text ||
-      (locale === "tr"
-        ? `Görsel eklendi: ${imgToSend?.name}`
-        : `Image attached: ${imgToSend?.name}`);
-
-    const detectedLang = inferTextLocale(finalUserText, locale);
+    const detectedLang = inferTextLocale(text, locale);
     if (detectedLang !== locale) {
       handleLocaleChange(detectedLang);
     }
 
-    const userMsg: KadirMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: finalUserText,
-      imagePreview: imgToSend?.dataUrl,
-    };
-    const nextHistory = [...kadirMessages, userMsg];
-    setKadirMessages(nextHistory);
     setKadirInput("");
     setAttachedKadirImage(null);
-    setKadirThinking(true);
-
-    try {
-      const res = await fetch("/api/assistant", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: finalUserText,
-          locale: detectedLang,
-          currency: LOCALE_CONFIGS[detectedLang].currency,
-          imageAttached: Boolean(imgToSend),
-          messages: nextHistory.slice(-8),
-          catalogSample: products.slice(0, 20).map((p) => ({
-            title: translateProductTitle(p.title, detectedLang),
-            price: formatLocalizedPrice(p.price, detectedLang),
-            category: translateCategoryLabel(p.category, detectedLang),
-            stock: p.stock,
-          })),
-        }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const responseLang: SupportedLocale =
-          data?.detectedLocale &&
-          LOCALE_CONFIGS[data.detectedLocale as SupportedLocale]
-            ? (data.detectedLocale as SupportedLocale)
-            : detectedLang;
-        const replyText = String(
-          data?.reply || data?.message || data?.answer || t.liveSupportReply
-        );
-        setKadirMessages((prev) => [
-          ...prev,
-          {
-            id: `a-${Date.now() + 1}`,
-            role: "assistant",
-            content: replyText,
-          },
-        ]);
-        speakKadirText(replyText, responseLang);
-        setKadirThinking(false);
-        return;
-      }
-    } catch {
-      // Yerel akıllı yanıta düş
-    }
-
-    const matched = products.filter((p) => {
-      const translated = translateProductTitle(p.title, detectedLang).toLowerCase();
-      const q = finalUserText.toLowerCase();
-      return p.title.toLowerCase().includes(q) || translated.includes(q);
-    });
-    const fallbackReply =
-      matched.length > 0
-        ? matched
-            .slice(0, 3)
-            .map(
-              (m) =>
-                `• ${translateProductTitle(m.title, detectedLang)} — ${formatLocalizedPrice(
-                  m.price,
-                  detectedLang
-                )}`
-            )
-            .join("\n")
-        : UI_TRANSLATIONS[detectedLang].liveSupportReply;
-
-    setKadirMessages((prev) => [
-      ...prev,
-      {
-        id: `a-${Date.now() + 1}`,
-        role: "assistant",
-        content: fallbackReply,
-      },
-    ]);
-    speakKadirText(fallbackReply, detectedLang);
-    setKadirThinking(false);
+    await processKadirQuery(text, detectedLang, imgToSend);
   };
 
   async function handleCreateSupportTicket(e: React.FormEvent) {
@@ -871,12 +978,12 @@ export default function PasajdanalStorePage() {
 
       const confirmationText =
         locale === "en"
-          ? `Callback request created (${code}). Our PASAJDANAL LLC (USA) team will reach out to you soon.`
+          ? `Callback request created (${code}). Our PASAJDANAL support team will reach out to you soon.`
           : locale === "de"
-          ? `Rückrufanfrage erstellt (${code}). Unser Team von PASAJDANAL LLC (USA) meldet sich in Kürze.`
+          ? `Rückrufanfrage erstellt (${code}). Unser PASAJDANAL-Team meldet sich in Kürze.`
           : locale === "ar"
-          ? `تم إنشاء طلب المتابعة (${code}). سيتواصل معك فريق PASAJDANAL LLC (USA) قريباً.`
-          : `Geri dönüş talebin oluşturuldu (${code}). PASAJDANAL LLC (USA) ekibimiz en kısa sürede seninle iletişime geçecek.`;
+          ? `تم إنشاء طلب المتابعة (${code}). سيتواصل معك فريق PASAJDANAL قريباً.`
+          : `Geri dönüş talebin oluşturuldu (${code}). PASAJDANAL destek ekibimiz en kısa sürede seninle iletişime geçecek.`;
 
       setCreatedTicketCode(code);
       setTicketName("");
@@ -901,7 +1008,7 @@ export default function PasajdanalStorePage() {
 
   useEffect(() => {
     if (!kadirThinking) return;
-    const timer = setTimeout(() => setKadirThinking(false), 12000);
+    const timer = setTimeout(() => setKadirThinking(false), 14000);
     return () => clearTimeout(timer);
   }, [kadirThinking]);
 
@@ -930,10 +1037,10 @@ export default function PasajdanalStorePage() {
   };
 
   const heroSubByLocale: Record<SupportedLocale, string> = {
-    tr: "Ürünleri yapay zeka destekli 3D hologram vitrinimizde inceleyin, ihtiyacınıza en uygun ürünü kolayca bulun veya düzenli gönderim avantajlarından yararlanın (PASAJDANAL LLC USA).",
-    en: "Explore products in our AI-powered 3D hologram storefront, find what fits best, and shop with PASAJDANAL LLC (USA) assurance.",
-    de: "Entdecken Sie Produkte in unserem KI-gestützten 3D-Hologramm-Shop mit der Sicherheit von PASAJDANAL LLC (USA).",
-    ar: "استكشف المنتجات في متجرنا الهولوغرافي ثلاثي الأبعاد المدعوم بالذكاء الاصطناعي بإدارة PASAJDANAL LLC (USA).",
+    tr: "Ürünleri yapay zeka destekli 3D hologram vitrinimizde inceleyin, ihtiyacınıza en uygun ürünü kolayca bulun veya düzenli gönderim avantajlarından yararlanın.",
+    en: "Explore products in our AI-powered 3D hologram storefront, find what fits best, and enjoy direct PASAJDANAL service.",
+    de: "Entdecken Sie Produkte in unserem KI-gestützten 3D-Hologramm-Shop und finden Sie das passende Produkt.",
+    ar: "استكشف المنتجات في متجرنا الهولوغرافي ثلاثي الأبعاد المدعوم بالذكاء الاصطناعي.",
   };
 
   const cartButtonLabel: Record<SupportedLocale, string> = {
@@ -1235,13 +1342,22 @@ export default function PasajdanalStorePage() {
               const rStat = reviewStatsBySku[prod.sku];
               const localizedCat = translateCategoryLabel(prod.category, locale);
               const localizedTitle = translateProductTitle(prod.title, locale);
+              const isVoiceSelected = activeProductForVoice?.sku === prod.sku;
               return (
                 <article
                   key={prod.sku}
-                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex flex-col justify-between hover:border-[#0057FF]/50 transition"
+                  onClick={() => setActiveProductForVoice(prod)}
+                  className={`bg-white border rounded-2xl p-3.5 flex flex-col justify-between transition ${
+                    isVoiceSelected
+                      ? "border-[#0057FF] ring-2 ring-[#0057FF]/20"
+                      : "border-slate-200/80 hover:border-[#0057FF]/50"
+                  }`}
                 >
                   <div
-                    onClick={() => handleOpenProductModal(prod)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenProductModal(prod);
+                    }}
                     className="cursor-pointer space-y-2.5"
                   >
                     <div className="aspect-square rounded-xl bg-slate-50 border border-slate-100 p-3 flex items-center justify-center overflow-hidden relative">
@@ -1292,7 +1408,11 @@ export default function PasajdanalStorePage() {
 
                     <button
                       type="button"
-                      onClick={() => addToCart(prod)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveProductForVoice(prod);
+                        addToCart(prod, 1);
+                      }}
                       className="bg-[#0057FF] hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition"
                     >
                       {t.addToCart}
@@ -1318,7 +1438,7 @@ export default function PasajdanalStorePage() {
         </div>
       </footer>
 
-      {/* Sağ Alt: Kadir Yapay Zeka Ajanı + Tüm Dillerde Erkek Ses + Görsel Ekle + Destek Talebi */}
+      {/* Sağ Alt: Kadir Yapay Zeka Ajanı */}
       <div className="fixed bottom-5 right-5 z-40">
         {isKadirOpen ? (
           <div
@@ -1449,6 +1569,23 @@ export default function PasajdanalStorePage() {
                 <span>{qLabels.ticketBtn}</span>
               </button>
             </div>
+
+            {(activeProductForVoice || selectedProduct) && (
+              <div className="px-3 py-1.5 bg-blue-50/80 border-b border-blue-100 text-[11px] text-slate-700 flex items-center justify-between gap-2">
+                <span className="truncate font-semibold">
+                  Seçili Ürün:{" "}
+                  <strong className="text-[#0057FF]">
+                    {translateProductTitle(
+                      (selectedProduct || activeProductForVoice)!.title,
+                      locale
+                    )}
+                  </strong>
+                </span>
+                <span className="text-[10px] text-slate-500 shrink-0">
+                  Örn: &quot;sepete 2 adet ekle&quot;
+                </span>
+              </div>
+            )}
 
             {createdTicketCode && (
               <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center gap-1.5">
@@ -1822,7 +1959,7 @@ export default function PasajdanalStorePage() {
               <button
                 type="button"
                 onClick={() => {
-                  addToCart(selectedProduct);
+                  addToCart(selectedProduct, 1);
                   setSelectedProduct(null);
                 }}
                 className="bg-[#0057FF] hover:bg-blue-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl"
