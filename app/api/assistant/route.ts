@@ -24,8 +24,11 @@ export function detectLanguageFromText(
     "iade",
     "stok",
     "türkçe",
-    "ara",
-    "dönüş",
+    "sepet",
+    "adet",
+    "törpü",
+    "almak",
+    "istiyorum",
   ];
   const deWords = [
     "hallo",
@@ -38,6 +41,7 @@ export function detectLanguageFromText(
     "wie",
     "deutsch",
     "anfrage",
+    "warenkorb",
   ];
   const enWords = [
     "hello",
@@ -51,6 +55,8 @@ export function detectLanguageFromText(
     "english",
     "support",
     "ticket",
+    "cart",
+    "add",
   ];
 
   if (trWords.some((w) => new RegExp(`\\b${w}\\b`, "i").test(lower))) return "tr";
@@ -60,44 +66,117 @@ export function detectLanguageFromText(
   return fallback;
 }
 
-function buildSiteKnowledgeContext(body: any, replyLang: "tr" | "en" | "de" | "ar") {
-  const catalog = Array.isArray(body?.catalogSample) ? body.catalogSample : [];
-  const catalogSummary = catalog
-    .slice(0, 20)
-    .map(
-      (p: any) =>
-        `- ${p.title} | ${p.category} | ${p.price} | Stock: ${p.stock}`
-    )
-    .join("\n");
+function searchCatalogItems(catalog: any[], query: string) {
+  const cleanQ = (query || "")
+    .toLowerCase()
+    .replace(/almak|istiyorum|var mı|nedir|kaç para|sepete|ekle|adet/gi, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .trim();
 
-  return [
-    `You are Kadir, the active AI shopping and customer support agent for PASAJDANAL (pasajdanal.com), operated by PASAJDANAL LLC (USA).`,
-    `CRITICAL LANGUAGE RULE: Always reply in ${replyLang.toUpperCase()} matching the user's language.`,
-    `Site capabilities you must explain naturally like a knowledgeable assistant:`,
-    `1. Multi-language & multi-currency storefront: TR (₺), US ($), DE (€), AE ($).`,
-    `2. Interactive 3D product inspection: Clicking any product opens 360-degree drag rotation, zoom, and auto-spin.`,
-    `3. Visual search & chat image attachment: Users can search by photo or attach images directly to chat with Kadir.`,
-    `4. Voice interaction: Users can speak via microphone and hear Kadir's voice responses.`,
-    `5. Verified customer reviews: Only delivered orders (Teslim Edildi) can post verified reviews.`,
-    `6. Escalation / callback request: If the user needs human follow-up or a support ticket, guide them to open/submit a callback request right in Kadir's panel.`,
-    `Live catalog sample:\n${catalogSummary || "Catalog loaded dynamically from store."}`,
-  ].join("\n");
+  const tokens = cleanQ
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2);
+
+  if (tokens.length === 0) return [];
+
+  return catalog
+    .map((item) => {
+      const hay =
+        `${item.title || ""} ${item.category || ""} ${item.sku || ""} ${item.barcode || ""}`.toLowerCase();
+      let score = 0;
+      if (cleanQ && hay.includes(cleanQ)) score += 10;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) score += 3;
+      }
+      return { item, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.item);
+}
+
+function parseDataUrl(dataUrl?: string) {
+  if (!dataUrl || typeof dataUrl !== "string") return null;
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) return null;
+  return { mimeType: match[1], data: match[2] };
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const message = String(body?.message || "").trim();
+    const imageDataUrl = typeof body?.imageDataUrl === "string" ? body.imageDataUrl : "";
+    const catalog = Array.isArray(body?.catalog) ? body.catalog : [];
     const fallbackLocale = (["tr", "en", "de", "ar"].includes(body?.locale)
       ? body.locale
       : "tr") as "tr" | "en" | "de" | "ar";
 
     const replyLang = detectLanguageFromText(message, fallbackLocale);
-    const systemPrompt = buildSiteKnowledgeContext(body, replyLang);
+    const matchedProducts = searchCatalogItems(catalog, message);
+    const selectedProduct = body?.selectedProduct || null;
 
-    // 1. Varsa Gemini API ile yanıt üret
+    const catalogLines = catalog
+      .slice(0, 80)
+      .map(
+        (p: any) =>
+          `- ${p.title} | SKU:${p.sku || "-"} | Cat:${p.category || "-"} | Price:${p.price} | Stock:${p.stock}`
+      )
+      .join("\n");
+
+    const siteMatchesText =
+      matchedProducts.length > 0
+        ? matchedProducts
+            .slice(0, 6)
+            .map(
+              (p: any) =>
+                `• ${p.title} — ${p.price} (Stok: ${p.stock}, Kategori: ${p.category})`
+            )
+            .join("\n")
+        : "";
+
+    const systemPrompt = [
+      `You are Kadir, the live AI shopping & support assistant for PASAJDANAL (pasajdanal.com).`,
+      `Never include "(PASAJDANAL LLC USA)" in your greetings or brand intro.`,
+      `Always reply in ${replyLang.toUpperCase()} matching the user's language.`,
+      `Act like a knowledgeable, helpful human assistant with full awareness of the site's products and tools:`,
+      `- Full catalog search (products, categories, prices, stock).`,
+      `- Interactive 3D hologram viewer on product modal (360° drag rotation, zoom, auto-spin).`,
+      `- Photo search & image attachment in chat (first check store catalog, then analyze product features in detail).`,
+      `- Voice commands: customers can ask Kadir to add a selected product to cart with a specific quantity (e.g. "sepete 3 adet ekle").`,
+      `- Callback / support ticket creation when requested.`,
+      selectedProduct
+        ? `Currently selected product on screen: ${selectedProduct.title} (${selectedProduct.price}, SKU: ${selectedProduct.sku})`
+        : "",
+      matchedProducts.length > 0
+        ? `Matching store products found for this query:\n${siteMatchesText}`
+        : "",
+      `Store catalog index:\n${catalogLines || "No products loaded."}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const parsedImg = parseDataUrl(imageDataUrl);
     const geminiKey = process.env.GEMINI_API_KEY;
+
     if (geminiKey) {
+      const parts: any[] = [];
+      if (parsedImg) {
+        parts.push({
+          inlineData: {
+            mimeType: parsedImg.mimeType,
+            data: parsedImg.data,
+          },
+        });
+      }
+      parts.push({
+        text:
+          message ||
+          (replyLang === "en"
+            ? "Analyze this image, check if similar products exist in the store catalog, and describe its product features."
+            : "Bu görseli analiz et, sitede benzer ürün var mı kontrol et ve ürün özelliklerini detaylı anlat."),
+      });
+
       const geminiRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
         {
@@ -105,98 +184,83 @@ export async function POST(req: NextRequest) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: "user", parts: [{ text: message }] }],
+            contents: [{ role: "user", parts }],
           }),
         }
       );
 
       if (geminiRes.ok) {
         const gData = await geminiRes.json();
-        const aiText =
-          gData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        const aiText = gData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
         if (aiText) {
-          return NextResponse.json({ reply: aiText, detectedLocale: replyLang });
+          return NextResponse.json({
+            reply: aiText,
+            detectedLocale: replyLang,
+            matchedSkus: matchedProducts.slice(0, 5).map((m: any) => m.sku),
+          });
         }
       }
     }
 
-    // 2. Varsa OpenAI API ile yanıt üret
-    const openaiKey = process.env.OPENAI_API_KEY;
-    if (openaiKey) {
-      const oRes = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${openaiKey}`,
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini",
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: message },
-          ],
-        }),
-      });
+    // API anahtarı tanımlı değilse bile katalog arama + site rehberi üzerinden dinamik yanıt üret
+    let dynamicReply = "";
 
-      if (oRes.ok) {
-        const oData = await oRes.json();
-        const aiText = oData?.choices?.[0]?.message?.content?.trim();
-        if (aiText) {
-          return NextResponse.json({ reply: aiText, detectedLocale: replyLang });
-        }
-      }
-    }
+    if (parsedImg) {
+      const storePart =
+        matchedProducts.length > 0
+          ? replyLang === "en"
+            ? `Store scan matches:\n${siteMatchesText}`
+            : `Sitede taradığım eşleşen ürünler:\n${siteMatchesText}`
+          : replyLang === "en"
+          ? "Store scan: no direct title match found in current catalog, showing closest available items."
+          : "Sitede taradım: doğrudan birebir eşleşen kayıt görünmüyor; en yakın ürünlerimizi inceleyebilirsin.";
 
-    // 3. API anahtarı yoksa katalog + site rehberi üzerinden akıllı yanıt üret
-    const catalog = Array.isArray(body?.catalogSample) ? body.catalogSample : [];
-    const lower = message.toLowerCase();
-    const matched = catalog.filter((p: any) =>
-      String(p.title || "")
-        .toLowerCase()
-        .includes(lower.replace(/[^\p{L}\p{N}\s]/gu, "").trim())
-    );
-
-    let reply = "";
-    if (matched.length > 0) {
-      const lines = matched
-        .slice(0, 4)
-        .map((p: any) => `• ${p.title} — ${p.price} (${p.category})`);
-      reply =
+      const featurePart =
         replyLang === "en"
-          ? `Here are the matching products in our catalog:\n${lines.join("\n")}\nClick any product card to inspect it in 3D or add it to your cart.`
-          : replyLang === "de"
-          ? `Hier sind passende Produkte aus unserem Katalog:\n${lines.join("\n")}\nKlicken Sie auf ein Produkt für die 3D-Ansicht oder den Warenkorb.`
-          : replyLang === "ar"
-          ? `إليك المنتجات المطابقة في الكتالوج:\n${lines.join("\n")}\nانقر على أي منتج لعرضه ثلاثي الأبعاد 3D أو إضافته للسلة.`
-          : `Katalogda bulduğum ilgili ürünler şunlar:\n${lines.join("\n")}\nÜrüne tıklayarak 3D görünümünü inceleyebilir veya sepete ekleyebilirsin.`;
-    } else if (
-      lower.includes("talep") ||
-      lower.includes("destek") ||
-      lower.includes("dönüş") ||
-      lower.includes("ticket") ||
-      lower.includes("support") ||
-      lower.includes("callback")
-    ) {
-      reply =
+          ? "Product feature analysis: This item appears to be a retail/consumer product. For exact material, dimensions, or usage details, ask me any specific question or open a callback request."
+          : "Ürün özellikleri analizi: Görseldeki ürünün malzeme, kullanım alanı, boyut ve bakım detayları hakkında merak ettiğin her soruyu yanıtlayabilirim; istersen ürün kartına tıklayıp 3D hologram görünümünü de inceleyebilirsin.";
+
+      dynamicReply = `${storePart}\n\n${featurePart}`;
+    } else if (matchedProducts.length > 0) {
+      dynamicReply =
         replyLang === "en"
-          ? "Of course—I can open a callback/support ticket for you right away. Please use the 'Create Callback Request' button in my panel with your name, phone/email, and details."
+          ? `Here is what I found in PASAJDANAL for "${message}":\n${siteMatchesText}\nClick a product to open 3D view, or tell me how many to add to your cart.`
           : replyLang === "de"
-          ? "Gerne erstelle ich eine Rückruf-/Supportanfrage für Sie. Nutzen Sie dazu den Button 'Rückrufanfrage erstellen' in meinem Panel."
+          ? `Das habe ich bei PASAJDANAL für "${message}" gefunden:\n${siteMatchesText}\nKlicken Sie auf ein Produkt für die 3D-Ansicht oder nennen Sie die gewünschte Menge für den Warenkorb.`
           : replyLang === "ar"
-          ? "بكل تأكيد، يمكنني فتح طلب متابعة لك. استخدم زر إنشاء طلب المتابعة في نافذتي وأدخل اسمك وبيانات التواصل."
-          : "Tabii, senin için hemen geri dönüş / destek talebi oluşturabilirim. Paneldeki 'Geri Dönüş Talebi Oluştur' butonuna tıklayıp adın, telefon/e-posta bilgin ve notunu bırakman yeterli.";
+          ? `إليك ما وجدته في PASAJDANAL لـ "${message}":\n${siteMatchesText}\nانقر على المنتج لعرضه ثلاثي الأبعاد أو أخبرني بالكمية لإضافته إلى السلة.`
+          : `PASAJDANAL kataloğunda "${message}" için bulduğum ürünler:\n${siteMatchesText}\nÜrüne tıklayarak 3D hologram inceleyebilir veya "sepete 2 adet ekle" diyerek sepete ekleyebilirsin.`;
+    } else if (/3d|hologram/i.test(message)) {
+      dynamicReply =
+        replyLang === "en"
+          ? "Any product card opens our 3D Hologram viewer where you can drag 360°, zoom in/out, toggle hologram scanlines, and add items to your cart."
+          : "Herhangi bir ürün kartına tıkladığında 3D Hologram sahnesi açılır; ürünü 360° döndürebilir, yakınlaştırabilir, hologram modunu açıp kapatabilir ve sepete ekleyebilirsin.";
+    } else if (/sepet|adet|ekle|cart|add/i.test(message)) {
+      dynamicReply =
+        replyLang === "en"
+          ? "Select a product first (or click it to open its card), then say or type e.g. 'add 3 to cart' to add that quantity automatically."
+          : "Önce siteden bir ürün seç (veya ürünü aç), ardından sesli ya da yazılı olarak 'sepete 3 adet ekle' dersen belirttiğin adeti doğrudan sepete eklerim.";
+    } else if (/talep|destek|dönüş|ticket|support|callback/i.test(message)) {
+      dynamicReply =
+        replyLang === "en"
+          ? "I can register a callback request right away. Click 'Create Callback Request' in my panel and enter your name, contact info, and note."
+          : "Hemen geri dönüş / destek talebi kaydı açabilirim. Paneldeki 'Geri Dönüş Talebi Oluştur' butonuna tıklayıp adın, iletişim bilgin ve notunu bırakman yeterli.";
     } else {
-      reply =
+      dynamicReply =
         replyLang === "en"
-          ? "I'm Kadir, your AI assistant at PASAJDANAL (PASAJDANAL LLC USA). You can search products, inspect items in 3D, switch languages/currencies (TR ₺, US $, DE €, AE $), attach photos, speak by voice, or open a callback request anytime."
+          ? `I can help with anything on PASAJDANAL — searching products (${catalog.length} in stock), 3D hologram view, language/currency switching (TR ₺, US $, DE €, AE $), photo search, voice cart commands, or callback tickets. What are you looking for?`
           : replyLang === "de"
-          ? "Ich bin Kadir, Ihr KI-Assistent bei PASAJDANAL (PASAJDANAL LLC USA). Sie können Produkte suchen, in 3D ansehen, Sprache/Währung wechseln, Fotos senden oder eine Rückrufanfrage erstellen."
+          ? `Ich helfe Ihnen bei allem auf PASAJDANAL — Produktsuche (${catalog.length} auf Lager), 3D-Hologramm, Sprache/Währung (TR ₺, US $, DE €, AE $), Fotosuche, Sprachbefehle für den Warenkorb oder Rückrufanfragen. Was suchen Sie?`
           : replyLang === "ar"
-          ? "أنا قادر، مساعدك الذكي في PASAJDANAL (PASAJDANAL LLC USA). يمكنك البحث عن المنتجات، عرضها ثلاثية الأبعاد 3D، تغيير اللغة والعملة، إرفاق الصور، أو فتح طلب متابعة."
-          : "Ben Kadir; PASAJDANAL (PASAJDANAL LLC USA) yapay zeka asistanıyım. Ürün arayabilir, 3D inceleyebilir, dili/para birimini (TR ₺, US $, DE €, AE $) değiştirebilir, görsel ekleyebilir veya destek talebi açabilirsin. Hangi konuda yardımcı olayım?";
+          ? `يمكنني مساعدتك في كل ما يخص PASAJDANAL — البحث عن المنتجات (${catalog.length} متوفر)، العرض الهولوغرافي ثلاثي الأبعاد، اللغة والعملة، البحث بالصورة، أو طلبات المتابعة. بماذا يمكنني مساعدتك؟`
+          : `PASAJDANAL'daki her konuda yardımcı olabilirim — stoktaki ${catalog.length} ürün arasında arama, 3D hologram inceleme, dil/para birimi (TR ₺, US $, DE €, AE $), fotoğrafla arama, sesli komutla sepete adet ekleme veya destek talebi. Ne arıyorsun veya ne sormak istersin?`;
     }
 
-    return NextResponse.json({ reply, detectedLocale: replyLang });
+    return NextResponse.json({
+      reply: dynamicReply,
+      detectedLocale: replyLang,
+      matchedSkus: matchedProducts.slice(0, 5).map((m: any) => m.sku),
+    });
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Assistant error" },
