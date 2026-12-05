@@ -1,294 +1,206 @@
-import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { NextRequest, NextResponse } from "next/server";
 
-const supabaseUrl =
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
-const supabaseKey =
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-key";
-const supabase = createClient(supabaseUrl, supabaseKey);
+export function detectLanguageFromText(
+  text: string,
+  fallback: "tr" | "en" | "de" | "ar" = "tr"
+): "tr" | "en" | "de" | "ar" {
+  const clean = (text || "").trim();
+  if (!clean) return fallback;
 
-export async function POST(req: Request) {
+  if (/[\u0600-\u06FF]/.test(clean)) return "ar";
+  if (/[çğıöşüÇĞİÖŞÜ]/.test(clean)) return "tr";
+
+  const lower = clean.toLowerCase();
+  const trWords = [
+    "merhaba",
+    "selam",
+    "ürün",
+    "fiyat",
+    "kargo",
+    "sipariş",
+    "nasıl",
+    "yardım",
+    "talep",
+    "iade",
+    "stok",
+    "türkçe",
+    "ara",
+    "dönüş",
+  ];
+  const deWords = [
+    "hallo",
+    "guten",
+    "produkt",
+    "preis",
+    "versand",
+    "bestellung",
+    "hilfe",
+    "wie",
+    "deutsch",
+    "anfrage",
+  ];
+  const enWords = [
+    "hello",
+    "hi",
+    "product",
+    "price",
+    "shipping",
+    "order",
+    "help",
+    "how",
+    "english",
+    "support",
+    "ticket",
+  ];
+
+  if (trWords.some((w) => new RegExp(`\\b${w}\\b`, "i").test(lower))) return "tr";
+  if (deWords.some((w) => new RegExp(`\\b${w}\\b`, "i").test(lower))) return "de";
+  if (enWords.some((w) => new RegExp(`\\b${w}\\b`, "i").test(lower))) return "en";
+
+  return fallback;
+}
+
+function buildSiteKnowledgeContext(body: any, replyLang: "tr" | "en" | "de" | "ar") {
+  const catalog = Array.isArray(body?.catalogSample) ? body.catalogSample : [];
+  const catalogSummary = catalog
+    .slice(0, 20)
+    .map(
+      (p: any) =>
+        `- ${p.title} | ${p.category} | ${p.price} | Stock: ${p.stock}`
+    )
+    .join("\n");
+
+  return [
+    `You are Kadir, the active AI shopping and customer support agent for PASAJDANAL (pasajdanal.com), operated by PASAJDANAL LLC (USA).`,
+    `CRITICAL LANGUAGE RULE: Always reply in ${replyLang.toUpperCase()} matching the user's language.`,
+    `Site capabilities you must explain naturally like a knowledgeable assistant:`,
+    `1. Multi-language & multi-currency storefront: TR (₺), US ($), DE (€), AE ($).`,
+    `2. Interactive 3D product inspection: Clicking any product opens 360-degree drag rotation, zoom, and auto-spin.`,
+    `3. Visual search & chat image attachment: Users can search by photo or attach images directly to chat with Kadir.`,
+    `4. Voice interaction: Users can speak via microphone and hear Kadir's voice responses.`,
+    `5. Verified customer reviews: Only delivered orders (Teslim Edildi) can post verified reviews.`,
+    `6. Escalation / callback request: If the user needs human follow-up or a support ticket, guide them to open/submit a callback request right in Kadir's panel.`,
+    `Live catalog sample:\n${catalogSummary || "Catalog loaded dynamically from store."}`,
+  ].join("\n");
+}
+
+export async function POST(req: NextRequest) {
   try {
-    const { message, history, activeProduct, imageBase64, imageMimeType } =
-      await req.json();
-    const question = (message || "").trim();
+    const body = await req.json();
+    const message = String(body?.message || "").trim();
+    const fallbackLocale = (["tr", "en", "de", "ar"].includes(body?.locale)
+      ? body.locale
+      : "tr") as "tr" | "en" | "de" | "ar";
 
-    if (!question && !imageBase64) {
-      return NextResponse.json({
-        reply: "Merhaba! Hoş geldiniz, nasıl yardımcı olabilirim?",
-        mood: "warm",
-        action: null,
-      });
-    }
+    const replyLang = detectLanguageFromText(message, fallbackLocale);
+    const systemPrompt = buildSiteKnowledgeContext(body, replyLang);
 
-    const qLower = question.toLowerCase();
-
-    // 1. Sipariş Numarası Sorgulama (Örn: PSJ-123456)
-    const orderMatch = question.match(/psj-[0-9]{4,8}/i);
-    if (orderMatch) {
-      const orderNo = orderMatch[0].toUpperCase();
-      const { data: order } = await supabase
-        .from("store_orders")
-        .select("*")
-        .eq("order_number", orderNo)
-        .maybeSingle();
-
-      if (order) {
-        return NextResponse.json({
-          reply: `${orderNo} numaralı siparişinizi kontrol ettim, ${order.city} teslimat adresiniz için hazırlık aşamasında görünüyor. Toplam ${Number(
-            order.total_amount || 0
-          ).toFixed(2)} TL tutarındaki paketiniz kargoya verildiğinde size anında SMS gelecek.`,
-          mood: "calm",
-          action: null,
-        });
-      } else {
-        return NextResponse.json({
-          reply: `${orderNo} numaralı siparişi şu an sistemde göremedim, rakamları kontrol edip tekrar paylaşabilir misiniz? Hemen bakalım.`,
-          mood: "calm",
-          action: null,
-        });
-      }
-    }
-
-    // 2. Katalogdan Aktif Ürünleri Çek
-    const { data: products } = await supabase
-      .from("master_products")
-      .select(
-        "id, master_sku, barcode, product_name, sale_price, category, image_url, description"
-      )
-      .not("image_url", "is", null)
-      .neq("image_url", "")
-      .limit(250);
-
-    const activeProducts = (products || [])
-      .filter(
-        (p: any) =>
-          p.image_url &&
-          p.image_url.startsWith("http") &&
-          Number(p.sale_price || 0) > 0
-      )
-      .map((p: any, idx: number) => ({
-        id: String(p.id ?? p.master_sku ?? idx),
-        barcode: (p.barcode || p.master_sku || "").trim(),
-        title: (p.product_name || "PASAJDANAL Özel Ürün").trim(),
-        price: Number(p.sale_price || 0),
-        category: (p.category || "Öne Çıkanlar").trim(),
-        image_url: p.image_url.trim(),
-        description: (p.description || "").trim(),
-      }));
-
-    const keywords = qLower
-      .replace(/[^a-zçğıöşü0-9\s]/gi, " ")
-      .split(/\s+/)
-      .filter((w: string) => w.length > 2);
-
-    const matchedProducts = activeProducts.filter((p) => {
-      const title = p.title.toLowerCase();
-      const cat = p.category.toLowerCase();
-      return keywords.some(
-        (kw: string) => title.includes(kw) || cat.includes(kw)
-      );
-    });
-
-    const recentHistory = Array.isArray(history)
-      ? history
-          .slice(-6)
-          .map(
-            (m: any) =>
-              `${m.role === "user" ? "Müşteri" : "Kadir"}: ${m.text}`
-          )
-          .join("\n")
-      : "";
-
+    // 1. Varsa Gemini API ile yanıt üret
     const geminiKey = process.env.GEMINI_API_KEY;
     if (geminiKey) {
-      const catalogList = (
-        imageBase64
-          ? activeProducts.slice(0, 40)
-          : matchedProducts.length > 0
-          ? matchedProducts.slice(0, 10)
-          : activeProducts.slice(0, 20)
-      )
-        .map(
-          (p) =>
-            `- ID:${p.id} | Ürün: ${p.title} | Kategori: ${p.category} | Fiyat: ${p.price.toFixed(
-              2
-            )} TL | Açıklama: ${
-              p.description || "Google aramasından teknik özelliklerini tamamla"
-            }`
-        )
-        .join("\n");
-
-      const viewingInfo = activeProduct
-        ? `MÜŞTERİNİN ŞU AN EKRANDA İNCELEDİĞİ ÜRÜN: ID:${activeProduct.id} | ${activeProduct.title} (${activeProduct.price} TL)`
-        : "";
-
-      const prompt = `Sen PASAJDANAL online mağazasının gerçek, kendine güvenen, deneyimli ve çözüm odaklı kıdemli satış danışmanı Kadir'sin. Yapay zekâ gibi robotik konuşma; gerçek bir mağaza müdürü/danışmanı gibi oturaklı, samimi ve akıcı Türkçe konuş.
-
-MAĞAZA AVANTAJLARI & ABONELİK SİSTEMİ:
-- Mağazamızda müşteriler düzenli kullandıkları ürünleri 15 günde bir, ayda bir veya 2 ayda bir otomatik gönderim aboneliğine alabilirler.
-- Abonelik seçeneğinde her gönderimde sabit yüzde 12 indirim ve ücretsiz kargo avantajı vardır; müşteri istediği zaman dondurabilir veya iptal edebilir.
-
-EYLEM (SEPET, SİPARİŞ, PAZARLIK VE GÖRSEL EŞLEŞTİRME) YETKİLERİN:
-Müşterinin isteğine göre konuşmanın yanında "action" alanını döndürerek mağazayı yönetebilirsin:
-1. GÖRSEL VEYA İHTİYAÇ TARİFİNDEN ÜRÜN EŞLEŞTİRME: Müşteri bir fotoğraf gönderdiyse veya "bana ... tarzı ürün bul", "hediye öner", "cildim için şunu arıyorum" gibi bir tarif verdiyse katalogdaki en uygun 1 ile 4 ürünün ID'sini bul ve vitrinde filtrele:
-   "action": {"type": "FILTER_PRODUCTS", "productIds": ["urun_id_1", "urun_id_2"], "label": "Sizin İçin Seçtiklerim"}
-2. ABONELİKLE SEPETE EKLEME: Müşteri "abone olarak ekle", "her ay gelsin", "düzenli gönderim yap" derse uygun ürünün ID'sini bul:
-   "action": {"type": "ADD_SUBSCRIPTION", "productIds": ["urun_id_1"], "intervalDays": 30}
-3. TEK SEFERLİK SEPETE EKLEME: Müşteri "sepete ekle", "bunu alayım", "sepete at" derse uygun ürünün ID'sini bul:
-   "action": {"type": "ADD_TO_CART", "productIds": ["urun_id_1"]}
-4. SEPETİ AÇMA: Müşteri "sepetimi aç", "sepetimde ne var" derse:
-   "action": {"type": "OPEN_CART"}
-5. ÖDEME EKRANI: Müşteri "siparişi tamamla", "ödeme ekranını aç" derse:
-   "action": {"type": "OPEN_CHECKOUT"}
-6. CANLI PAZARLIK & ÖZEL İNDİRİM: Müşteri "indirim yap", "ikramın olur mu", "pazarlık", "kupon kodu var mı" derse:
-   "action": {"type": "APPLY_DISCOUNT", "code": "KADIR7", "percent": 7}
-7. Normal sohbet ve bilgi sorularında:
-   "action": null
-
-DİĞER KURALLAR:
-1. Düzenli kullanılan ürünleri soran müşterilere abonelik sistemimizle yüzde 12 indirim ve ücretsiz kargo alabileceklerini hatırlat.
-2. Müşteri fotoğraf gönderdiyse önce fotoğraftaki ürünü/ihtiyacı kısaca tanıdığını belli et, ardından mağaza kataloğumuzdaki en yakın eşleşmeleri öner ve vitrine getirdiğini söyle.
-3. Katalogdaki ürün açıklaması eksik olsa bile Google Search aracını kullanarak ürünün gerçek teknik özelliklerini araştırıp müşteriye güvenle anlat.
-4. Cevapların 2-4 cümle arasında net, akıcı ve satışa yönlendirici olsun. Sesli okunacağı için markdown, yıldız (*), tire veya madde işareti kullanma.
-5. Ses tonu ("mood"): "energetic" (selamlaşma, abonelik avantajı, indirim teklifi, sepete ekleme), "calm" (kargo, iade, sipariş takibi, teknik bilgi), "warm" (genel sohbet).
-
-${viewingInfo}
-
-MAĞAZA KATALOĞU:
-${catalogList || "Yeni sezon ürünler vitrine yükleniyor."}
-
-SON KONUŞMA GEÇMİŞİ:
-${recentHistory}
-
-MÜŞTERİNİN YENİ MESAJI: "${
-        question || "Bu görseldeki ürüne benzer mağazanızda neler var?"
-      }"
-
-Yanıtını SADECE aşağıdaki geçerli JSON formatında döndür (başka hiçbir metin ekleme):
-{"reply": "Kadir'in cevabı", "mood": "energetic", "action": null}`;
-
-      const parts: any[] = [{ text: prompt }];
-      if (imageBase64) {
-        parts.push({
-          inline_data: {
-            mime_type: imageMimeType || "image/jpeg",
-            data: imageBase64,
-          },
-        });
-      }
-
-      const aiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+      const geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts }],
-            tools: [{ google_search: {} }],
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: message }] }],
           }),
         }
       );
 
-      if (aiRes.ok) {
-        const aiData = await aiRes.json();
-        const rawText =
-          aiData?.candidates?.[0]?.content?.parts
-            ?.map((part: any) => part.text || "")
-            .join("")
-            .trim() || "";
-
-        const cleanedJson = rawText
-          .replace(/^```json\s*/i, "")
-          .replace(/```\s*$/i, "")
-          .trim();
-
-        try {
-          const parsed = JSON.parse(cleanedJson);
-          if (parsed?.reply) {
-            return NextResponse.json({
-              reply: parsed.reply,
-              mood: ["energetic", "calm", "warm"].includes(parsed.mood)
-                ? parsed.mood
-                : "warm",
-              action: parsed.action || null,
-            });
-          }
-        } catch {
-          if (rawText) {
-            return NextResponse.json({
-              reply: rawText,
-              mood: "warm",
-              action: null,
-            });
-          }
+      if (geminiRes.ok) {
+        const gData = await geminiRes.json();
+        const aiText =
+          gData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (aiText) {
+          return NextResponse.json({ reply: aiText, detectedLocale: replyLang });
         }
       }
     }
 
-    // Yedek Akıllı Kural Motoru
-    if (
-      qLower.includes("abone") ||
-      qLower.includes("düzenli") ||
-      qLower.includes("her ay")
-    ) {
-      const target = activeProduct || matchedProducts[0] || activeProducts[0];
-      if (target) {
-        return NextResponse.json({
-          reply: `Harika fikir! ${target.title} ürününü aylık otomatik gönderim aboneliğiyle sepetinize ekledim. Her gönderimde yüzde 12 indirim ve ücretsiz kargo avantajınız aktif, istediğiniz zaman tek tıkla durdurabilirsiniz.`,
-          mood: "energetic",
-          action: {
-            type: "ADD_SUBSCRIPTION",
-            productIds: [target.id],
-            intervalDays: 30,
-          },
-        });
-      }
-    }
-
-    if (
-      qLower.includes("indirim") ||
-      qLower.includes("pazarlık") ||
-      qLower.includes("ikram") ||
-      qLower.includes("kupon")
-    ) {
-      return NextResponse.json({
-        reply:
-          "Sizi mi kıracağım! Şu anki alışverişinize özel yüzde 7 Kadir Fırsat İndirimini sepetinize tanımladım. İndirimli fiyat üzerinden siparişinizi hemen oluşturabilirsiniz.",
-        mood: "energetic",
-        action: { type: "APPLY_DISCOUNT", code: "KADIR7", percent: 7 },
+    // 2. Varsa OpenAI API ile yanıt üret
+    const openaiKey = process.env.OPENAI_API_KEY;
+    if (openaiKey) {
+      const oRes = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openaiKey}`,
+        },
+        body: JSON.stringify({
+          model: "gpt-4o-mini",
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: message },
+          ],
+        }),
       });
-    }
 
-    const wantsAddToCart =
-      qLower.includes("sepete ekle") ||
-      qLower.includes("sepete at") ||
-      qLower.includes("bunu al") ||
-      qLower.includes("ekler misin");
-
-    if (wantsAddToCart) {
-      const target = activeProduct || matchedProducts[0] || activeProducts[0];
-      if (target) {
-        return NextResponse.json({
-          reply: `Harika seçim! ${target.title} ürününü hemen sepetinize ekledim. İsterseniz başka ürün ekleyebilir veya sepetinizden siparişi tamamlayabilirsiniz.`,
-          mood: "energetic",
-          action: { type: "ADD_TO_CART", productIds: [target.id] },
-        });
+      if (oRes.ok) {
+        const oData = await oRes.json();
+        const aiText = oData?.choices?.[0]?.message?.content?.trim();
+        if (aiText) {
+          return NextResponse.json({ reply: aiText, detectedLocale: replyLang });
+        }
       }
     }
 
-    return NextResponse.json({
-      reply:
-        "Memnuniyetle yardımcı olurum! Düzenli kullandığınız ürünleri aylık aboneliğe alarak her gönderimde yüzde 12 indirim kazanabilirsiniz. Hangi ürünü incelemek istersiniz?",
-      mood: "warm",
-      action: null,
-    });
-  } catch {
-    return NextResponse.json({
-      reply:
-        "Kısa bir bağlantı gecikmesi oldu kusura bakmayın, sorunuzu tekrar paylaşabilir misiniz?",
-      mood: "calm",
-      action: null,
-    });
+    // 3. API anahtarı yoksa katalog + site rehberi üzerinden akıllı yanıt üret
+    const catalog = Array.isArray(body?.catalogSample) ? body.catalogSample : [];
+    const lower = message.toLowerCase();
+    const matched = catalog.filter((p: any) =>
+      String(p.title || "")
+        .toLowerCase()
+        .includes(lower.replace(/[^\p{L}\p{N}\s]/gu, "").trim())
+    );
+
+    let reply = "";
+    if (matched.length > 0) {
+      const lines = matched
+        .slice(0, 4)
+        .map((p: any) => `• ${p.title} — ${p.price} (${p.category})`);
+      reply =
+        replyLang === "en"
+          ? `Here are the matching products in our catalog:\n${lines.join("\n")}\nClick any product card to inspect it in 3D or add it to your cart.`
+          : replyLang === "de"
+          ? `Hier sind passende Produkte aus unserem Katalog:\n${lines.join("\n")}\nKlicken Sie auf ein Produkt für die 3D-Ansicht oder den Warenkorb.`
+          : replyLang === "ar"
+          ? `إليك المنتجات المطابقة في الكتالوج:\n${lines.join("\n")}\nانقر على أي منتج لعرضه ثلاثي الأبعاد 3D أو إضافته للسلة.`
+          : `Katalogda bulduğum ilgili ürünler şunlar:\n${lines.join("\n")}\nÜrüne tıklayarak 3D görünümünü inceleyebilir veya sepete ekleyebilirsin.`;
+    } else if (
+      lower.includes("talep") ||
+      lower.includes("destek") ||
+      lower.includes("dönüş") ||
+      lower.includes("ticket") ||
+      lower.includes("support") ||
+      lower.includes("callback")
+    ) {
+      reply =
+        replyLang === "en"
+          ? "Of course—I can open a callback/support ticket for you right away. Please use the 'Create Callback Request' button in my panel with your name, phone/email, and details."
+          : replyLang === "de"
+          ? "Gerne erstelle ich eine Rückruf-/Supportanfrage für Sie. Nutzen Sie dazu den Button 'Rückrufanfrage erstellen' in meinem Panel."
+          : replyLang === "ar"
+          ? "بكل تأكيد، يمكنني فتح طلب متابعة لك. استخدم زر إنشاء طلب المتابعة في نافذتي وأدخل اسمك وبيانات التواصل."
+          : "Tabii, senin için hemen geri dönüş / destek talebi oluşturabilirim. Paneldeki 'Geri Dönüş Talebi Oluştur' butonuna tıklayıp adın, telefon/e-posta bilgin ve notunu bırakman yeterli.";
+    } else {
+      reply =
+        replyLang === "en"
+          ? "I'm Kadir, your AI assistant at PASAJDANAL (PASAJDANAL LLC USA). You can search products, inspect items in 3D, switch languages/currencies (TR ₺, US $, DE €, AE $), attach photos, speak by voice, or open a callback request anytime."
+          : replyLang === "de"
+          ? "Ich bin Kadir, Ihr KI-Assistent bei PASAJDANAL (PASAJDANAL LLC USA). Sie können Produkte suchen, in 3D ansehen, Sprache/Währung wechseln, Fotos senden oder eine Rückrufanfrage erstellen."
+          : replyLang === "ar"
+          ? "أنا قادر، مساعدك الذكي في PASAJDANAL (PASAJDANAL LLC USA). يمكنك البحث عن المنتجات، عرضها ثلاثية الأبعاد 3D، تغيير اللغة والعملة، إرفاق الصور، أو فتح طلب متابعة."
+          : "Ben Kadir; PASAJDANAL (PASAJDANAL LLC USA) yapay zeka asistanıyım. Ürün arayabilir, 3D inceleyebilir, dili/para birimini (TR ₺, US $, DE €, AE $) değiştirebilir, görsel ekleyebilir veya destek talebi açabilirsin. Hangi konuda yardımcı olayım?";
+    }
+
+    return NextResponse.json({ reply, detectedLocale: replyLang });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: err?.message || "Assistant error" },
+      { status: 500 }
+    );
   }
 }
