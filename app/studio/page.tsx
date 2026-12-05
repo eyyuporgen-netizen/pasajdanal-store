@@ -12,6 +12,7 @@ import {
   Video,
   CheckCircle2,
   Layers,
+  RefreshCw,
 } from "lucide-react";
 import {
   STUDIO_CHARACTERS,
@@ -42,6 +43,13 @@ interface SceneAudioMeta {
   tts_status: string;
 }
 
+interface SceneRenderMeta {
+  video_url: string;
+  preview_image_url: string | null;
+  render_mode: string;
+  render_status: string;
+}
+
 const THEMES: StudioTheme[] = [
   "Doğa & Hayvanlar",
   "Bilim & Uzay",
@@ -69,6 +77,8 @@ export default function AnimationStudioPage() {
 
   const [generating, setGenerating] = useState(false);
   const [synthesizingAudio, setSynthesizingAudio] = useState(false);
+  const [renderingScenes, setRenderingScenes] = useState(false);
+  const [renderingSceneNo, setRenderingSceneNo] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [episodeCode, setEpisodeCode] = useState<string | null>(null);
   const [titleTr, setTitleTr] = useState<string>("");
@@ -77,6 +87,9 @@ export default function AnimationStudioPage() {
   const [scenes, setScenes] = useState<StudioSceneItem[]>([]);
   const [audioByScene, setAudioByScene] = useState<
     Record<number, SceneAudioMeta>
+  >({});
+  const [renderByScene, setRenderByScene] = useState<
+    Record<number, SceneRenderMeta>
   >({});
   const [stageBanner, setStageBanner] = useState<string | null>(null);
 
@@ -100,6 +113,7 @@ export default function AnimationStudioPage() {
     setErrorMsg(null);
     setStageBanner(null);
     setAudioByScene({});
+    setRenderByScene({});
 
     try {
       const res = await fetch("/api/studio/generate-episode", {
@@ -176,6 +190,56 @@ export default function AnimationStudioPage() {
     }
   }
 
+  async function handleRenderScenes(targetSceneNumber: number | null = null) {
+    if (!episodeCode || scenes.length === 0 || renderingScenes) return;
+    setRenderingScenes(true);
+    setRenderingSceneNo(targetSceneNumber);
+    setErrorMsg(null);
+    setStageBanner(null);
+
+    try {
+      const res = await fetch("/api/studio/render-scenes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          episode_code: episodeCode,
+          scene_number: targetSceneNumber,
+          scenes,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || "3D sahne üretimi başlatılamadı.");
+        return;
+      }
+
+      setRenderByScene((prev) => {
+        const next = { ...prev };
+        for (const item of data.renderedItems || []) {
+          next[item.scene_number] = {
+            video_url: item.video_url,
+            preview_image_url: item.preview_image_url,
+            render_mode: item.render_mode,
+            render_status: item.render_status,
+          };
+        }
+        return next;
+      });
+
+      setStageBanner(
+        targetSceneNumber !== null
+          ? `Sahne #${targetSceneNumber} için 3D Pixar render paketi güncellendi.`
+          : `${data.totalScenesRendered} sahne için 3D Pixar render paketi hazırlandı.`
+      );
+    } catch {
+      setErrorMsg("3D sahne render servisine ulaşılamadı.");
+    } finally {
+      setRenderingScenes(false);
+      setRenderingSceneNo(null);
+    }
+  }
+
   const visibleScenes = useMemo(() => {
     if (actFilter === "ALL") return scenes;
     return scenes.filter((s) => s.act_name === actFilter);
@@ -200,7 +264,7 @@ export default function AnimationStudioPage() {
                 3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                5+1 AI Agent Hattı • 3D Pixar Tarzı • Önce Türkçe, Sonra Çok Dilli
+                7 AI Agent Hattı • 3D Pixar Tarzı • Önce Türkçe, Sonra Çok Dilli
               </p>
             </div>
           </div>
@@ -367,15 +431,16 @@ export default function AnimationStudioPage() {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setStageBanner(
-                      "Sonraki Adım Hazır: 3D Pixar sahne görsel/video üretim hattı her sahnenin visual_prompt_3d metniyle eşleştirildi."
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
+                  onClick={() => handleRenderScenes(null)}
+                  disabled={renderingScenes}
+                  className="inline-flex items-center gap-1.5 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
                 >
                   <Video className="w-4 h-4" />
-                  <span>3D Sahne Üretimine Geç</span>
+                  <span>
+                    {renderingScenes && renderingSceneNo === null
+                      ? "3D Sahneler Üretiliyor..."
+                      : "3D Sahne Üretimine Geç"}
+                  </span>
                 </button>
               </div>
             </div>
@@ -441,6 +506,7 @@ export default function AnimationStudioPage() {
                     : sc.translations?.[previewLang]?.concept ||
                       sc.on_screen_concept_tr;
                 const audioMeta = audioByScene[sc.scene_number];
+                const renderMeta = renderByScene[sc.scene_number];
 
                 return (
                   <div
@@ -488,6 +554,27 @@ export default function AnimationStudioPage() {
                       </div>
                     )}
 
+                    {renderMeta && (
+                      <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/25 p-2.5 space-y-1.5 text-[11px]">
+                        <div className="flex items-center justify-between text-emerald-200 font-bold">
+                          <span>
+                            3D Render: {renderMeta.render_status} (
+                            {renderMeta.render_mode})
+                          </span>
+                        </div>
+                        <p className="font-mono text-[10px] text-emerald-300/90 break-all">
+                          {renderMeta.video_url}
+                        </p>
+                        {renderMeta.preview_image_url && (
+                          <img
+                            src={renderMeta.preview_image_url}
+                            alt={`Sahne #${sc.scene_number} 3D önizleme`}
+                            className="w-full h-36 object-cover rounded-lg border border-white/10"
+                          />
+                        )}
+                      </div>
+                    )}
+
                     <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-1 text-[11px] text-slate-400">
                       <p>
                         <strong className="text-slate-200">3D Prompt:</strong>{" "}
@@ -497,6 +584,23 @@ export default function AnimationStudioPage() {
                         <strong className="text-slate-200">Kamera & Ses:</strong>{" "}
                         {sc.camera_note} • {sc.sfx_note}
                       </p>
+                    </div>
+
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleRenderScenes(sc.scene_number)}
+                        disabled={renderingScenes}
+                        className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-emerald-300 font-bold px-3 py-1.5 rounded-lg text-[11px] transition"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>
+                          {renderingScenes &&
+                          renderingSceneNo === sc.scene_number
+                            ? "Üretiliyor..."
+                            : "Bu Sahneyi 3D Üret"}
+                        </span>
+                      </button>
                     </div>
                   </div>
                 );
