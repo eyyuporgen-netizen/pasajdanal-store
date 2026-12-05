@@ -14,6 +14,7 @@ import {
   Layers,
   RefreshCw,
   UploadCloud,
+  Download,
 } from "lucide-react";
 import {
   STUDIO_CHARACTERS,
@@ -283,6 +284,43 @@ export default function AnimationStudioPage() {
     }
   }
 
+  function handleDownloadEpisodePackage() {
+    if (!episodeCode || scenes.length === 0) return;
+
+    const exportPayload = {
+      episodeCode,
+      titleTr,
+      synopsisTr,
+      theme,
+      topic: topic.trim(),
+      ageGroup: "6-9",
+      totalDurationSec,
+      previewLang,
+      youtubeDraft: publishResult,
+      scenes: scenes.map((sc) => ({
+        ...sc,
+        audio: audioByScene[sc.scene_number] || null,
+        render: renderByScene[sc.scene_number] || null,
+      })),
+    };
+
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${episodeCode.toLowerCase()}-paket.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setStageBanner(
+      `${episodeCode} bölüm paketi (${scenes.length} sahne) JSON dosyası olarak indirildi.`
+    );
+  }
+
   const visibleScenes = useMemo(() => {
     if (actFilter === "ALL") return scenes;
     return scenes.filter((s) => s.act_name === actFilter);
@@ -498,6 +536,15 @@ export default function AnimationStudioPage() {
                       ? "Taslak Hazırlanıyor..."
                       : "YouTube Taslak Yayın (COPPA)"}
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadEpisodePackage}
+                  className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white border border-white/15 font-extrabold px-4 py-2.5 rounded-xl transition"
+                >
+                  <Download className="w-4 h-4 text-amber-300" />
+                  <span>JSON Paketini İndir</span>
                 </button>
               </div>
             </div>
