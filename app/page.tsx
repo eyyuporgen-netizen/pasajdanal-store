@@ -24,6 +24,8 @@ import {
   ZoomIn,
   ZoomOut,
   ImagePlus,
+  LifeBuoy,
+  CheckCircle2,
 } from "lucide-react";
 import {
   SupportedLocale,
@@ -62,6 +64,22 @@ interface KadirMessage {
   imagePreview?: string;
 }
 
+function inferTextLocale(
+  input: string,
+  fallback: SupportedLocale
+): SupportedLocale {
+  const clean = (input || "").trim();
+  if (!clean) return fallback;
+  if (/[\u0600-\u06FF]/.test(clean)) return "ar";
+  if (/[çğıöşüÇĞİÖŞÜ]/.test(clean)) return "tr";
+  const lower = clean.toLowerCase();
+  if (/\b(hello|hi|product|price|order|help|shipping|support)\b/i.test(lower))
+    return "en";
+  if (/\b(hallo|produkt|preis|bestellung|hilfe|versand)\b/i.test(lower))
+    return "de";
+  return fallback;
+}
+
 export default function PasajdanalStorePage() {
   const [locale, setLocale] = useState<SupportedLocale>("tr");
   const [products, setProducts] = useState<StoreProductItem[]>([]);
@@ -76,14 +94,14 @@ export default function PasajdanalStorePage() {
   >([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  // 3D Ürün İnceleme Sahnesi Durumu
+  // 3D Ürün İnceleme Sahnesi
   const [view3DEnabled, setView3DEnabled] = useState(true);
   const [rotate3D, setRotate3D] = useState({ x: 10, y: -18 });
   const [zoom3D, setZoom3D] = useState(1);
   const [autoSpin3D, setAutoSpin3D] = useState(true);
   const [kadirAvatarBroken, setKadirAvatarBroken] = useState(false);
 
-  // Kadir Yapay Zeka Canlı Destek + Sesli Konuşma + Görsel Ekleme
+  // Kadir Yapay Zeka Canlı Destek + Çok Dilli Ses + Görsel + Talep Formu
   const [isKadirOpen, setIsKadirOpen] = useState(false);
   const [kadirInput, setKadirInput] = useState("");
   const [kadirThinking, setKadirThinking] = useState(false);
@@ -96,6 +114,17 @@ export default function PasajdanalStorePage() {
     name: string;
     dataUrl: string;
   } | null>(null);
+
+  // Geri Dönüş / Destek Talebi Formu
+  const [isTicketFormOpen, setIsTicketFormOpen] = useState(false);
+  const [ticketName, setTicketName] = useState("");
+  const [ticketContact, setTicketContact] = useState("");
+  const [ticketTopic, setTicketTopic] = useState("Genel Destek / Sipariş");
+  const [ticketNote, setTicketNote] = useState("");
+  const [ticketSubmitting, setTicketSubmitting] = useState(false);
+  const [createdTicketCode, setCreatedTicketCode] = useState<string | null>(
+    null
+  );
 
   const catalogRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -113,18 +142,22 @@ export default function PasajdanalStorePage() {
   const getKadirGreeting = (loc: SupportedLocale) => {
     switch (loc) {
       case "en":
-        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support agent (PASAJDANAL LLC USA). You can type, attach a photo, or speak with me.";
+        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support agent (PASAJDANAL LLC USA). Ask me anything about products, 3D view, or your order in any language.";
       case "de":
-        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL (PASAJDANAL LLC USA). Sie können schreiben, ein Foto anhängen oder mit mir sprechen.";
+        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL (PASAJDANAL LLC USA). Fragen Sie mich in jeder Sprache nach Produkten, 3D-Ansicht oder Bestellungen.";
       case "ar":
-        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL (PASAJDANAL LLC USA). يمكنك الكتابة أو إرفاق صورة أو التحدث صوتياً.";
+        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL (PASAJDANAL LLC USA). اسألني بأي لغة عن المنتجات أو العرض ثلاثي الأبعاد أو طلبك.";
       default:
-        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka alışveriş ve destek asistanıyım (PASAJDANAL LLC USA). Yazabilir, görsel ekleyebilir veya sesli konuşabilirsin.";
+        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka alışveriş ve destek asistanıyım (PASAJDANAL LLC USA). Hangi dilde sorarsan o dilde yanıtlarım; ürün, 3D inceleme veya talep kaydı için buradayım.";
     }
   };
 
-  const speakKadirText = (text: string, targetLocale: SupportedLocale) => {
-    if (!voiceEnabled || typeof window === "undefined") return;
+  const speakKadirText = (
+    text: string,
+    targetLocale: SupportedLocale,
+    forceSpeak = false
+  ) => {
+    if ((!voiceEnabled && !forceSpeak) || typeof window === "undefined") return;
     if (!("speechSynthesis" in window)) return;
     try {
       window.speechSynthesis.cancel();
@@ -155,7 +188,11 @@ export default function PasajdanalStorePage() {
     const initial = saved && LOCALE_CONFIGS[saved] ? saved : "tr";
     setLocale(initial);
     setKadirMessages([
-      { id: "kadir-init", role: "assistant", content: getKadirGreeting(initial) },
+      {
+        id: "kadir-init",
+        role: "assistant",
+        content: getKadirGreeting(initial),
+      },
     ]);
     loadCatalogAndReviews();
   }, []);
@@ -176,7 +213,13 @@ export default function PasajdanalStorePage() {
     window.localStorage.setItem("pasajdanal_locale", next);
     setKadirMessages((prev) =>
       prev.length <= 1
-        ? [{ id: "kadir-init", role: "assistant", content: getKadirGreeting(next) }]
+        ? [
+            {
+              id: "kadir-init",
+              role: "assistant",
+              content: getKadirGreeting(next),
+            },
+          ]
         : prev
     );
   };
@@ -220,7 +263,6 @@ export default function PasajdanalStorePage() {
               image_url: String(row.image_url || "").trim(),
             };
           })
-          // Stokta olmayan (stock <= 0) ürünleri mağaza vitrininde gizle; stok açılınca otomatik görünür
           .filter((item) => item.stock > 0);
 
         setProducts(mapped);
@@ -383,7 +425,8 @@ export default function PasajdanalStorePage() {
         locale === "tr"
           ? "Tarayıcınız sesle dikteyi desteklemiyor; yanıtları sesli okumaya devam ediyorum."
           : "Voice recognition is not supported in this browser; text-to-speech remains active.",
-        locale
+        locale,
+        true
       );
       return;
     }
@@ -406,7 +449,13 @@ export default function PasajdanalStorePage() {
       recognition.onresult = (event: any) => {
         const transcript = event.results?.[0]?.[0]?.transcript || "";
         if (transcript) {
-          setKadirInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+          const detected = inferTextLocale(transcript, locale);
+          if (detected !== locale) {
+            handleLocaleChange(detected);
+          }
+          setKadirInput((prev) =>
+            prev ? `${prev} ${transcript}` : transcript
+          );
         }
       };
       recognition.start();
@@ -427,6 +476,11 @@ export default function PasajdanalStorePage() {
         ? `Görsel eklendi: ${imgToSend?.name}`
         : `Image attached: ${imgToSend?.name}`);
 
+    const detectedLang = inferTextLocale(finalUserText, locale);
+    if (detectedLang !== locale) {
+      handleLocaleChange(detectedLang);
+    }
+
     const userMsg: KadirMessage = {
       id: `u-${Date.now()}`,
       role: "user",
@@ -445,14 +499,14 @@ export default function PasajdanalStorePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: finalUserText,
-          locale,
-          currency: localeConfig.currency,
+          locale: detectedLang,
+          currency: LOCALE_CONFIGS[detectedLang].currency,
           imageAttached: Boolean(imgToSend),
           messages: nextHistory.slice(-8),
-          catalogSample: products.slice(0, 15).map((p) => ({
+          catalogSample: products.slice(0, 20).map((p) => ({
             title: p.title,
-            price: formatLocalizedPrice(p.price, locale),
-            category: translateCategoryLabel(p.category, locale),
+            price: formatLocalizedPrice(p.price, detectedLang),
+            category: translateCategoryLabel(p.category, detectedLang),
             stock: p.stock,
           })),
         }),
@@ -460,19 +514,27 @@ export default function PasajdanalStorePage() {
 
       if (res.ok) {
         const data = await res.json();
+        const responseLang: SupportedLocale =
+          data?.detectedLocale && LOCALE_CONFIGS[data.detectedLocale as SupportedLocale]
+            ? (data.detectedLocale as SupportedLocale)
+            : detectedLang;
         const replyText = String(
           data?.reply || data?.message || data?.answer || t.liveSupportReply
         );
         setKadirMessages((prev) => [
           ...prev,
-          { id: `a-${Date.now() + 1}`, role: "assistant", content: replyText },
+          {
+            id: `a-${Date.now() + 1}`,
+            role: "assistant",
+            content: replyText,
+          },
         ]);
-        speakKadirText(replyText, locale);
+        speakKadirText(replyText, responseLang);
         setKadirThinking(false);
         return;
       }
     } catch {
-      // Yerel katalog yanıtına düş
+      // Yerel akıllı yanıta düş
     }
 
     const matched = products.filter((p) =>
@@ -484,18 +546,70 @@ export default function PasajdanalStorePage() {
             .slice(0, 3)
             .map(
               (m) =>
-                `• ${m.title} — ${formatLocalizedPrice(m.price, locale)}`
+                `• ${m.title} — ${formatLocalizedPrice(m.price, detectedLang)}`
             )
             .join("\n")
-        : t.liveSupportReply;
+        : UI_TRANSLATIONS[detectedLang].liveSupportReply;
 
     setKadirMessages((prev) => [
       ...prev,
-      { id: `a-${Date.now() + 1}`, role: "assistant", content: fallbackReply },
+      {
+        id: `a-${Date.now() + 1}`,
+        role: "assistant",
+        content: fallbackReply,
+      },
     ]);
-    speakKadirText(fallbackReply, locale);
+    speakKadirText(fallbackReply, detectedLang);
     setKadirThinking(false);
   };
+
+  async function handleCreateSupportTicket(e: React.FormEvent) {
+    e.preventDefault();
+    if (!ticketName.trim() || !ticketContact.trim() || !ticketNote.trim())
+      return;
+
+    setTicketSubmitting(true);
+    const code = `PD-TKT-${Date.now().toString().slice(-6)}`;
+    try {
+      const { error } = await supabase.from("store_support_requests").insert([
+        {
+          ticket_code: code,
+          customer_name: ticketName.trim(),
+          contact_info: ticketContact.trim(),
+          topic: ticketTopic,
+          message: ticketNote.trim(),
+          detected_locale: locale,
+          status: "Açık",
+        },
+      ]);
+
+      const confirmationText =
+        locale === "en"
+          ? `Callback request created (${code}). Our PASAJDANAL LLC (USA) team will reach out to you soon.`
+          : locale === "de"
+          ? `Rückrufanfrage erstellt (${code}). Unser Team von PASAJDANAL LLC (USA) meldet sich in Kürze.`
+          : locale === "ar"
+          ? `تم إنشاء طلب المتابعة (${code}). سيتواصل معك فريق PASAJDANAL LLC (USA) قريباً.`
+          : `Geri dönüş talebin oluşturuldu (${code}). PASAJDANAL LLC (USA) ekibimiz en kısa sürede seninle iletişime geçecek.`;
+
+      setCreatedTicketCode(code);
+      setTicketName("");
+      setTicketContact("");
+      setTicketNote("");
+      setIsTicketFormOpen(false);
+      setKadirMessages((prev) => [
+        ...prev,
+        {
+          id: `tkt-${Date.now()}`,
+          role: "assistant",
+          content: error ? `${confirmationText} (Not: ${error.message})` : confirmationText,
+        },
+      ]);
+      speakKadirText(confirmationText, locale);
+    } finally {
+      setTicketSubmitting(false);
+    }
+  }
 
   useEffect(() => {
     if (!kadirThinking) return;
@@ -543,15 +657,19 @@ export default function PasajdanalStorePage() {
       kadirSub: string;
       view3dLabel: string;
       drag3dHint: string;
+      ticketBtn: string;
+      speakNowBtn: string;
     }
   > = {
     tr: {
       explore: "Koleksiyonu Keşfet",
       askKadir: "Kadir'e Danış",
       photoFind: "Fotoğrafla Bul",
-      kadirSub: "Yapay Zeka • Sesli & Görüntülü",
+      kadirSub: "Yapay Zeka Ajanı • Sesli & Görüntülü",
       view3dLabel: "3D Görünüm",
       drag3dHint: "Sürükleyerek 360° döndürün",
+      ticketBtn: "Geri Dönüş Talebi Oluştur",
+      speakNowBtn: "Sesli Oku",
     },
     en: {
       explore: "Explore Collection",
@@ -560,6 +678,8 @@ export default function PasajdanalStorePage() {
       kadirSub: "AI Agent • Voice & Video",
       view3dLabel: "3D View",
       drag3dHint: "Drag to rotate 360°",
+      ticketBtn: "Create Callback Request",
+      speakNowBtn: "Speak Aloud",
     },
     de: {
       explore: "Kollektion entdecken",
@@ -568,6 +688,8 @@ export default function PasajdanalStorePage() {
       kadirSub: "KI-Agent • Sprache & Video",
       view3dLabel: "3D-Ansicht",
       drag3dHint: "Ziehen zum 360°-Drehen",
+      ticketBtn: "Rückrufanfrage erstellen",
+      speakNowBtn: "Vorlesen",
     },
     ar: {
       explore: "استكشف المجموعة",
@@ -576,6 +698,8 @@ export default function PasajdanalStorePage() {
       kadirSub: "مساعد ذكي • صوت وفيديو",
       view3dLabel: "عرض ثلاثي الأبعاد 3D",
       drag3dHint: "اسحب للدوران 360°",
+      ticketBtn: "إنشاء طلب متابعة",
+      speakNowBtn: "قراءة صوتية",
     },
   };
 
@@ -710,7 +834,9 @@ export default function PasajdanalStorePage() {
           {categories.map((cat) => {
             const active = selectedCategory === cat;
             const label =
-              cat === "ALL" ? t.allCategories : translateCategoryLabel(cat, locale);
+              cat === "ALL"
+                ? t.allCategories
+                : translateCategoryLabel(cat, locale);
             return (
               <button
                 key={cat}
@@ -879,7 +1005,7 @@ export default function PasajdanalStorePage() {
         </div>
       </footer>
 
-      {/* Sağ Alt: Kadir Yapay Zeka Canlı Destek (Sesli + Görsel Ekle + Kadir Görüntüsü) */}
+      {/* Sağ Alt: Kadir Yapay Zeka Ajanı + Sesli Konuşma + Görsel Ekle + Destek Talebi */}
       <div className="fixed bottom-5 right-5 z-40">
         {isKadirOpen ? (
           <div
@@ -912,10 +1038,11 @@ export default function PasajdanalStorePage() {
                       const lastBot = [...kadirMessages]
                         .reverse()
                         .find((m) => m.role === "assistant");
-                      if (lastBot) speakKadirText(lastBot.content, locale);
+                      if (lastBot)
+                        speakKadirText(lastBot.content, locale, true);
                     }
                   }}
-                  title="Sesli Yanıt"
+                  title={qLabels.speakNowBtn}
                   className={`p-1.5 rounded-lg transition ${
                     voiceEnabled
                       ? "bg-emerald-500/25 text-emerald-300"
@@ -981,83 +1108,183 @@ export default function PasajdanalStorePage() {
               </div>
             )}
 
-            <div className="p-3.5 space-y-2.5 max-h-72 overflow-y-auto bg-slate-50">
-              {kadirMessages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`rounded-2xl px-3 py-2 text-xs leading-relaxed whitespace-pre-line max-w-[85%] space-y-1.5 ${
-                    msg.role === "user"
-                      ? "bg-[#0057FF] text-white ml-auto"
-                      : "bg-white border border-slate-200 text-slate-800"
-                  }`}
-                >
-                  {msg.imagePreview && (
-                    <img
-                      src={msg.imagePreview}
-                      alt="Eklenen görsel"
-                      className="w-full max-h-32 object-contain rounded-lg bg-slate-100 p-1"
-                    />
-                  )}
-                  <p>{msg.content}</p>
-                </div>
-              ))}
-              {kadirThinking && (
-                <div className="text-[11px] text-slate-500 italic px-1">
-                  Kadir...
-                </div>
-              )}
+            {/* Hızlı Ajan Araç Barı (Sesli Oku + Geri Dönüş Talebi) */}
+            <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  const lastBot = [...kadirMessages]
+                    .reverse()
+                    .find((m) => m.role === "assistant");
+                  if (lastBot) speakKadirText(lastBot.content, locale, true);
+                }}
+                className="inline-flex items-center gap-1 font-bold text-slate-700 hover:text-[#0057FF]"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>{qLabels.speakNowBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTicketFormOpen((v) => !v);
+                  setCreatedTicketCode(null);
+                }}
+                className="inline-flex items-center gap-1 font-extrabold text-[#0057FF] hover:underline"
+              >
+                <LifeBuoy className="w-3.5 h-3.5" />
+                <span>{qLabels.ticketBtn}</span>
+              </button>
             </div>
 
-            {attachedKadirImage && (
-              <div className="px-3 py-1.5 bg-blue-50 border-t border-blue-100 flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-semibold text-[#0057FF] truncate">
-                  Görsel: {attachedKadirImage.name}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setAttachedKadirImage(null)}
-                  className="text-slate-500 hover:text-rose-600"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+            {createdTicketCode && (
+              <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Talep Kodu: {createdTicketCode}</span>
               </div>
             )}
 
-            <form
-              onSubmit={handleKadirSubmit}
-              className="p-2.5 bg-white border-t border-slate-200 flex items-center gap-1.5"
-            >
-              <button
-                type="button"
-                onClick={() => kadirImageInputRef.current?.click()}
-                title="Görsel Ekle"
-                className="p-2 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-[#0057FF] transition shrink-0"
+            {isTicketFormOpen ? (
+              <form
+                onSubmit={handleCreateSupportTicket}
+                className="p-3.5 space-y-2.5 bg-slate-50 text-xs"
               >
-                <ImagePlus className="w-4 h-4" />
-              </button>
-              <input
-                ref={kadirImageInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleKadirAttachImage}
-                className="hidden"
-              />
+                <p className="font-black text-slate-900">{qLabels.ticketBtn}</p>
+                <input
+                  required
+                  value={ticketName}
+                  onChange={(e) => setTicketName(e.target.value)}
+                  placeholder={t.yourNameLabel}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-[#0057FF]"
+                />
+                <input
+                  required
+                  value={ticketContact}
+                  onChange={(e) => setTicketContact(e.target.value)}
+                  placeholder="Telefon veya E-posta"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-[#0057FF]"
+                />
+                <select
+                  value={ticketTopic}
+                  onChange={(e) => setTicketTopic(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-[#0057FF]"
+                >
+                  <option value="Genel Destek / Sipariş">
+                    Genel Destek / Sipariş
+                  </option>
+                  <option value="Ürün & Stok Bilgisi">
+                    Ürün & Stok Bilgisi
+                  </option>
+                  <option value="Uluslararası Gönderim / Kurumsal">
+                    Uluslararası Gönderim / Kurumsal
+                  </option>
+                </select>
+                <textarea
+                  required
+                  rows={2}
+                  value={ticketNote}
+                  onChange={(e) => setTicketNote(e.target.value)}
+                  placeholder="Talebinizi veya dönüş için notunuzu yazın..."
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-[#0057FF]"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsTicketFormOpen(false)}
+                    className="px-3 py-1.5 rounded-xl text-slate-600 hover:bg-slate-200 font-bold"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={ticketSubmitting}
+                    className="bg-[#0057FF] hover:bg-blue-700 disabled:opacity-50 text-white font-bold px-4 py-1.5 rounded-xl"
+                  >
+                    {ticketSubmitting ? "..." : "Talebi Kaydet"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="p-3.5 space-y-2.5 max-h-72 overflow-y-auto bg-slate-50">
+                  {kadirMessages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`rounded-2xl px-3 py-2 text-xs leading-relaxed whitespace-pre-line max-w-[85%] space-y-1.5 ${
+                        msg.role === "user"
+                          ? "bg-[#0057FF] text-white ml-auto"
+                          : "bg-white border border-slate-200 text-slate-800"
+                      }`}
+                    >
+                      {msg.imagePreview && (
+                        <img
+                          src={msg.imagePreview}
+                          alt="Eklenen görsel"
+                          className="w-full max-h-32 object-contain rounded-lg bg-slate-100 p-1"
+                        />
+                      )}
+                      <p>{msg.content}</p>
+                    </div>
+                  ))}
+                  {kadirThinking && (
+                    <div className="text-[11px] text-slate-500 italic px-1">
+                      Kadir...
+                    </div>
+                  )}
+                </div>
 
-              <input
-                value={kadirInput}
-                onChange={(e) => setKadirInput(e.target.value)}
-                placeholder={t.liveSupportInputPlaceholder}
-                className="flex-1 bg-slate-100 rounded-xl px-3 py-2 text-xs outline-none focus:bg-white focus:ring-1 focus:ring-[#0057FF]"
-              />
-              <button
-                type="submit"
-                disabled={kadirThinking}
-                className="bg-[#0057FF] hover:bg-blue-700 disabled:opacity-50 text-white p-2 rounded-xl transition shrink-0"
-                title={t.liveSupportSend}
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
+                {attachedKadirImage && (
+                  <div className="px-3 py-1.5 bg-blue-50 border-t border-blue-100 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-[#0057FF] truncate">
+                      Görsel: {attachedKadirImage.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachedKadirImage(null)}
+                      className="text-slate-500 hover:text-rose-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleKadirSubmit}
+                  className="p-2.5 bg-white border-t border-slate-200 flex items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => kadirImageInputRef.current?.click()}
+                    title="Görsel Ekle"
+                    className="p-2 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-[#0057FF] transition shrink-0"
+                  >
+                    <ImagePlus className="w-4 h-4" />
+                  </button>
+                  <input
+                    ref={kadirImageInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleKadirAttachImage}
+                    className="hidden"
+                  />
+
+                  <input
+                    value={kadirInput}
+                    onChange={(e) => setKadirInput(e.target.value)}
+                    placeholder={t.liveSupportInputPlaceholder}
+                    className="flex-1 bg-slate-100 rounded-xl px-3 py-2 text-xs outline-none focus:bg-white focus:ring-1 focus:ring-[#0057FF]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={kadirThinking}
+                    className="bg-[#0057FF] hover:bg-blue-700 disabled:opacity-50 text-white p-2 rounded-xl transition shrink-0"
+                    title={t.liveSupportSend}
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         ) : (
           <button
@@ -1138,7 +1365,11 @@ export default function PasajdanalStorePage() {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => setZoom3D((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+                      onClick={() =>
+                        setZoom3D((z) =>
+                          Math.max(0.7, Number((z - 0.15).toFixed(2)))
+                        )
+                      }
                       className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
                       title="Uzaklaştır"
                     >
@@ -1146,7 +1377,11 @@ export default function PasajdanalStorePage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setZoom3D((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+                      onClick={() =>
+                        setZoom3D((z) =>
+                          Math.min(1.6, Number((z + 0.15).toFixed(2)))
+                        )
+                      }
                       className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
                       title="Yakınlaştır"
                     >
