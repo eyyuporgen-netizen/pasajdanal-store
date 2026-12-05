@@ -222,13 +222,11 @@ export default function PasajdanalStorePage() {
 
   return (
     <div dir={localeConfig.dir} className="min-h-screen flex flex-col">
-      {/* Arama Motorları İçin Otomatik JSON-LD Şeması */}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPayload) }}
       />
 
-      {/* Üst Kurumsal & Çok Dilli Bar (Yönetim linki tamamen kaldırıldı) */}
       <div className="bg-slate-950 text-white text-xs border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -271,7 +269,6 @@ export default function PasajdanalStorePage() {
         </div>
       </div>
 
-      {/* Marka Başlığı & Arama */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -300,7 +297,6 @@ export default function PasajdanalStorePage() {
           </div>
         </div>
 
-        {/* Kategori Filtreleri */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-3 flex items-center gap-2 overflow-x-auto">
           {categories.map((cat) => {
             const active = selectedCategory === cat;
@@ -322,7 +318,6 @@ export default function PasajdanalStorePage() {
         </div>
       </header>
 
-      {/* Ürün Vitrini */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7">
         {loading ? (
           <div className="text-center py-16 text-sm text-slate-500">
@@ -395,7 +390,6 @@ export default function PasajdanalStorePage() {
         )}
       </main>
 
-      {/* Alt Kurumsal Bilgi (Yönetim linki yok — sadece PASAJDANAL LLC USA) */}
       <footer className="bg-slate-950 text-slate-300 text-xs border-t border-white/10 mt-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -408,7 +402,6 @@ export default function PasajdanalStorePage() {
         </div>
       </footer>
 
-      {/* Ürün Detay & Doğrulanmış Müşteri Yorumları Modalı */}
       {selectedProduct && (
         <div
           onClick={() => setSelectedProduct(null)}
@@ -468,7 +461,6 @@ export default function PasajdanalStorePage() {
         </div>
       )}
 
-      {/* Sepet Çekmecesi */}
       {isCartOpen && (
         <div
           onClick={() => setIsCartOpen(false)}
