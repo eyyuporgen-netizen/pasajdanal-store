@@ -75,7 +75,6 @@ export const STUDIO_CHARACTERS: Record<"cinar" | "pitircik", CharacterProfile> =
 const PIXAR_3D_BASE =
   "3D Pixar-style family animation, soft global illumination, expressive big eyes, rounded friendly proportions, tactile material detail, clean frame with zero embedded text";
 
-// 1. AGENT: Müfredat & 480 Saniyelik (8 Dakika) Bölüm Planlayıcı
 export function runCurriculumAgent(params: {
   theme: StudioTheme;
   topic: string;
@@ -158,7 +157,6 @@ export function runCurriculumAgent(params: {
   return { titleTr, synopsisTr, slots };
 }
 
-// 2. AGENT: Senaryo ve Karakter Diyalog Agentı
 export function runScriptAgent(params: {
   theme: StudioTheme;
   topic: string;
@@ -206,7 +204,6 @@ export function runScriptAgent(params: {
   });
 }
 
-// 3. AGENT: 3D Pixar Görsel ve Sahne Yönetmeni Agentı
 export function runVisualDirectorAgent(params: {
   theme: StudioTheme;
   scenes: ScriptedScene[];
@@ -255,7 +252,6 @@ export function runVisualDirectorAgent(params: {
   });
 }
 
-// 4. AGENT: Çok Dilli Yerelleştirme Agentı (EN / DE / AR)
 export function runLocalizationAgent(params: {
   topic: string;
   scenes: DirectedScene[];
@@ -281,7 +277,6 @@ export function runLocalizationAgent(params: {
   }));
 }
 
-// 5. AGENT: Stüdyo Orkestratör Agentı (Tüm Hattı Tek Seferde Çalıştırır)
 export function runEpisodeOrchestratorAgent(params: {
   theme: StudioTheme;
   topic: string;
@@ -338,7 +333,6 @@ export function runEpisodeOrchestratorAgent(params: {
   };
 }
 
-// 6. AGENT: Seslendirme & Zamanlama Agentı (Çınar & Pıtırcık)
 export async function runVoiceAudioAgent(params: {
   scenes: Array<{
     scene_number: number;
