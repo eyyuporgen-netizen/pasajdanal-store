@@ -3,550 +3,1584 @@
 import React, { useEffect, useState, useMemo } from "react";
 import { createClient } from "@supabase/supabase-js";
 import {
-  Search,
-  Globe,
-  ShoppingBag,
-  Star,
-  ShieldCheck,
-  Sparkles,
-  X,
   Plus,
-  Minus,
+  Search,
+  Edit3,
+  Trash2,
+  Package,
+  ShoppingBag,
+  RefreshCw,
+  BarChart3,
+  Upload,
+  Copy,
+  Check,
+  X,
+  ArrowLeft,
+  AlertTriangle,
+  Barcode,
+  Image as ImageIcon,
+  FileSpreadsheet,
+  Truck,
+  Lock,
+  LogOut,
 } from "lucide-react";
-import {
-  SupportedLocale,
-  LOCALE_CONFIGS,
-  UI_TRANSLATIONS,
-  COMPANY_DISPLAY_NAME,
-  formatLocalizedPrice,
-  buildStoreJsonLd,
-  SeoCatalogProduct,
-} from "@/lib/i18n-seo";
-import VerifiedProductReviews, {
-  ProductReviewItem,
-} from "@/components/VerifiedProductReviews";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co",
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-key"
-);
+const supabaseUrl =
+  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
+const supabaseKey =
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-key";
+const supabase = createClient(supabaseUrl, supabaseKey);
 
-interface StoreProductItem {
-  id: string;
-  sku: string;
+const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || "2026";
+const ADMIN_AUTH_KEY = "pasajdanal_admin_unlocked_v1";
+
+interface AdminProduct {
+  id: string | number;
+  masterSku?: string;
   title: string;
   barcode: string;
+  price: number;
+  comparePrice?: number;
+  stock: number;
+  image_url: string;
+  category: string;
+  description: string;
+}
+
+type OrderStatus = "Hazırlanıyor" | "Kargolandı" | "Teslim Edildi" | "İptal";
+
+interface StoreOrder {
+  id: string | number;
+  order_number: string;
+  customer_name: string;
+  customer_phone: string;
+  city: string;
+  shipping_address: string;
+  payment_method: string;
+  total_amount: number;
+  status?: OrderStatus | string;
+  tracking_code?: string;
+  items: any[];
+  created_at?: string;
+}
+
+interface StoreSubscription {
+  id: string | number;
+  subscription_code: string;
+  customer_name: string;
+  customer_phone: string;
+  city: string;
+  interval_days: number;
+  next_delivery_date: string;
+  status: string;
+  recurring_total: number;
+  items: any[];
+}
+
+interface DemandLog {
+  id: string | number;
+  event_type: string;
+  query_text: string;
+  matched_count: number;
+  created_at?: string;
+}
+
+interface BulkParsedItem {
+  barcode: string;
+  title: string;
   category: string;
   price: number;
   stock: number;
   image_url: string;
 }
 
-export default function PasajdanalStorePage() {
-  const [locale, setLocale] = useState<SupportedLocale>("tr");
-  const [products, setProducts] = useState<StoreProductItem[]>([]);
-  const [reviews, setReviews] = useState<ProductReviewItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("ALL");
-  const [selectedProduct, setSelectedProduct] =
-    useState<StoreProductItem | null>(null);
-  const [cart, setCart] = useState<
-    Array<{ product: StoreProductItem; qty: number }>
-  >([]);
-  const [isCartOpen, setIsCartOpen] = useState(false);
+export default function AdminDashboard() {
+  // Yönetici Şifre Kilidi
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState("");
 
-  const localeConfig = LOCALE_CONFIGS[locale] || LOCALE_CONFIGS.tr;
-  const t = UI_TRANSLATIONS[locale] || UI_TRANSLATIONS.tr;
+  const [activeTab, setActiveTab] = useState<
+    "products" | "orders" | "subscriptions" | "demand"
+  >("products");
+
+  const [products, setProducts] = useState<AdminProduct[]>([]);
+  const [orders, setOrders] = useState<StoreOrder[]>([]);
+  const [subscriptions, setSubscriptions] = useState<StoreSubscription[]>([]);
+  const [demandLogs, setDemandLogs] = useState<DemandLog[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("Tümü");
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>("Tümü");
+  const [trackingDrafts, setTrackingDrafts] = useState<
+    Record<string | number, string>
+  >({});
+  const [updatingOrderId, setUpdatingOrderId] = useState<
+    string | number | null
+  >(null);
+  const [copiedBarcode, setCopiedBarcode] = useState<string | null>(null);
+
+  // Ürün Ekleme / Düzenleme Modalı
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<AdminProduct | null>(
+    null
+  );
+  const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+
+  // Toplu Barkod / Ürün İçe Aktarma Modalı
+  const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [bulkRawText, setBulkRawText] = useState("");
+  const [bulkImporting, setBulkImporting] = useState(false);
+
+  // Form Alanları
+  const [formTitle, setFormTitle] = useState("");
+  const [formBarcode, setFormBarcode] = useState("");
+  const [formCategory, setFormCategory] = useState("");
+  const [formPrice, setFormPrice] = useState("");
+  const [formComparePrice, setFormComparePrice] = useState("");
+  const [formStock, setFormStock] = useState("10");
+  const [formImageUrl, setFormImageUrl] = useState("");
+  const [formDescription, setFormDescription] = useState("");
 
   useEffect(() => {
-    const savedLocale = window.localStorage.getItem(
-      "pasajdanal_locale"
-    ) as SupportedLocale | null;
-    if (savedLocale && LOCALE_CONFIGS[savedLocale]) {
-      setLocale(savedLocale);
+    if (typeof window !== "undefined") {
+      const unlocked = window.sessionStorage.getItem(ADMIN_AUTH_KEY) === "true";
+      if (unlocked) {
+        setIsAuthenticated(true);
+      }
     }
-    loadCatalogAndReviews();
   }, []);
 
-  const handleLocaleChange = (nextLocale: SupportedLocale) => {
-    setLocale(nextLocale);
-    window.localStorage.setItem("pasajdanal_locale", nextLocale);
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchAllData();
+    }
+  }, [isAuthenticated]);
+
+  const handleAdminLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pinInput.trim() === ADMIN_PIN) {
+      window.sessionStorage.setItem(ADMIN_AUTH_KEY, "true");
+      setIsAuthenticated(true);
+      setPinError("");
+    } else {
+      setPinError("Hatalı yönetici şifresi. Tekrar deneyin.");
+    }
   };
 
-  async function loadCatalogAndReviews() {
+  const handleAdminLogout = () => {
+    window.sessionStorage.removeItem(ADMIN_AUTH_KEY);
+    setIsAuthenticated(false);
+    setPinInput("");
+  };
+
+  async function fetchAllData() {
     setLoading(true);
-    try {
-      const [{ data: prodRows }, { data: revRows }] = await Promise.all([
-        supabase.from("master_products").select("*").limit(1000),
-        supabase
-          .from("store_reviews")
-          .select("*")
-          .eq("is_approved", true)
-          .order("created_at", { ascending: false })
-          .limit(500),
-      ]);
+    await Promise.all([
+      fetchProducts(),
+      fetchOrders(),
+      fetchSubscriptions(),
+      fetchDemandLogs(),
+    ]);
+    setLoading(false);
+  }
 
-      if (prodRows) {
-        const mapped: StoreProductItem[] = prodRows.map(
-          (row: any, idx: number) => {
-            const sku = String(
-              row.master_sku || row.barcode || `ITEM-${idx}`
-            ).trim();
-            const rawPrice = Number(row.sale_price ?? row.price ?? 0);
-            const rawStock = Number(
-              row.stock_quantity ?? row.stock ?? row.quantity ?? 0
-            );
-            const rawCat = String(row.category || "Genel").trim();
+  async function fetchProducts() {
+    const { data, error } = await supabase
+      .from("master_products")
+      .select("*")
+      .limit(1000);
 
-            return {
-              id: sku || String(idx),
-              sku,
-              title: String(
-                row.product_name || row.title || "PASAJDANAL Ürün"
-              ).trim(),
-              barcode: String(row.barcode || "").trim(),
-              category:
-                rawCat && rawCat.toUpperCase() !== "NULL" ? rawCat : "Genel",
-              price: isNaN(rawPrice) ? 0 : rawPrice,
-              stock: isNaN(rawStock) ? 0 : rawStock,
-              image_url: String(row.image_url || "").trim(),
-            };
-          }
+    if (!error && data) {
+      const normalized: AdminProduct[] = data.map((row: any, idx: number) => {
+        const rawPrice = Number(
+          row.sale_price ?? row.price ?? row.cost_price ?? 0
         );
-        setProducts(mapped);
-      }
+        const rawCompare = Number(
+          row.compare_at_price ?? row.market_price ?? row.list_price ?? 0
+        );
+        const rawStock = Number(
+          row.stock ?? row.stock_quantity ?? row.quantity ?? 0
+        );
+        const rawCat = (row.category || row.category_name || "").trim();
+        const rawBarcode = (
+          row.barcode ||
+          row.generated_barcode ||
+          row.master_sku ||
+          ""
+        ).trim();
+        const rawSku = row.master_sku
+          ? String(row.master_sku).trim()
+          : undefined;
 
-      if (revRows) {
-        setReviews(revRows as ProductReviewItem[]);
-      }
-    } finally {
-      setLoading(false);
+        return {
+          id: row.id ?? rawSku ?? rawBarcode ?? idx,
+          masterSku: rawSku,
+          title: (
+            row.product_name ||
+            row.new_title ||
+            row.title ||
+            "İsimsiz Ürün"
+          ).trim(),
+          barcode: rawBarcode,
+          price: isNaN(rawPrice) ? 0 : rawPrice,
+          comparePrice: rawCompare > rawPrice ? rawCompare : undefined,
+          stock: isNaN(rawStock) ? 0 : rawStock,
+          image_url: (
+            row.image_url ||
+            row.main_image ||
+            row.image ||
+            ""
+          ).trim(),
+          category:
+            rawCat && rawCat.toUpperCase() !== "NULL"
+              ? rawCat
+              : "Öne Çıkanlar",
+          description: (row.description || "").trim(),
+        };
+      });
+      setProducts(normalized);
     }
   }
 
-  const reviewStatsBySku = useMemo(() => {
-    const map: Record<string, { avg: number; count: number }> = {};
-    const grouped: Record<string, number[]> = {};
+  async function fetchOrders() {
+    const { data, error } = await supabase
+      .from("store_orders")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (!error && data) {
+      setOrders(data);
+      const drafts: Record<string | number, string> = {};
+      data.forEach((o: StoreOrder) => {
+        if (o.tracking_code) drafts[o.id] = o.tracking_code;
+      });
+      setTrackingDrafts((prev) => ({ ...drafts, ...prev }));
+    }
+  }
 
-    reviews.forEach((r) => {
-      if (!grouped[r.product_sku]) grouped[r.product_sku] = [];
-      grouped[r.product_sku].push(Number(r.rating || 5));
-    });
+  async function handleUpdateOrderStatus(
+    order: StoreOrder,
+    nextStatus: OrderStatus
+  ) {
+    setUpdatingOrderId(order.id);
+    const trackingCode = (
+      trackingDrafts[order.id] ??
+      order.tracking_code ??
+      ""
+    ).trim();
 
-    Object.entries(grouped).forEach(([sku, ratings]) => {
-      const sum = ratings.reduce((a, b) => a + b, 0);
-      map[sku] = {
-        avg: Number((sum / ratings.length).toFixed(1)),
-        count: ratings.length,
-      };
-    });
+    const updatePayload: Record<string, any> = {
+      status: nextStatus,
+    };
+    if (trackingCode) {
+      updatePayload.tracking_code = trackingCode;
+    }
 
-    return map;
-  }, [reviews]);
+    const { error } = await supabase
+      .from("store_orders")
+      .update(updatePayload)
+      .eq("id", order.id);
+
+    setUpdatingOrderId(null);
+
+    if (!error) {
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                status: nextStatus,
+                tracking_code: trackingCode || o.tracking_code,
+              }
+            : o
+        )
+      );
+    } else {
+      alert(
+        "Sipariş durumu güncellenemedi (" +
+          error.message +
+          "). store_orders tablosunda 'status' ve 'tracking_code' sütunlarının bulunduğundan emin olun."
+      );
+    }
+  }
+
+  async function fetchSubscriptions() {
+    const { data, error } = await supabase
+      .from("store_subscriptions")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (!error && data) {
+      setSubscriptions(data);
+    }
+  }
+
+  async function fetchDemandLogs() {
+    try {
+      const { data, error } = await supabase
+        .from("store_demand_logs")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      if (!error && data) {
+        setDemandLogs(data);
+      }
+    } catch {
+      // Tablo yoksa sessiz geç
+    }
+  }
+
+  const parsedBulkItems = useMemo<BulkParsedItem[]>(() => {
+    const lines = bulkRawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const results: BulkParsedItem[] = [];
+    for (const line of lines) {
+      const lower = line.toLowerCase();
+      if (
+        lower.startsWith("barkod") &&
+        (lower.includes("ürün") ||
+          lower.includes("urun") ||
+          lower.includes("ad"))
+      ) {
+        continue;
+      }
+
+      const sep = line.includes("\t")
+        ? "\t"
+        : line.includes(";")
+        ? ";"
+        : line.includes("|")
+        ? "|"
+        : ",";
+
+      const cols = line.split(sep).map((c) => c.trim());
+      if (cols.length < 2) continue;
+
+      const barcode = cols[0] || "";
+      const title = cols[1] || "";
+      const category = cols[2] || "Genel";
+      const price = Number((cols[3] || "0").replace(",", "."));
+      const stock = Number(cols[4] || "10");
+      const image_url = cols[5] || "";
+
+      if (!title) continue;
+      results.push({
+        barcode,
+        title,
+        category,
+        price: isNaN(price) ? 0 : price,
+        stock: isNaN(stock) ? 0 : stock,
+        image_url,
+      });
+    }
+    return results;
+  }, [bulkRawText]);
+
+  const handleBulkCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setBulkRawText(reader.result);
+      }
+    };
+    reader.readAsText(file, "UTF-8");
+    e.target.value = "";
+  };
+
+  async function handleBulkImport() {
+    if (parsedBulkItems.length === 0) return;
+    setBulkImporting(true);
+    try {
+      const rows = parsedBulkItems.map((item) => ({
+        master_sku:
+          item.barcode ||
+          `SKU-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        product_name: item.title,
+        barcode: item.barcode,
+        category: item.category,
+        sale_price: item.price,
+        stock_quantity: item.stock,
+        image_url: item.image_url,
+      }));
+
+      const { error } = await supabase.from("master_products").insert(rows);
+      if (error) {
+        alert("Toplu aktarım hatası: " + error.message);
+      } else {
+        setBulkRawText("");
+        setIsBulkOpen(false);
+        await fetchProducts();
+      }
+    } finally {
+      setBulkImporting(false);
+    }
+  }
+
+  const openNewProductModal = () => {
+    setEditingProduct(null);
+    setFormTitle("");
+    setFormBarcode("");
+    setFormCategory("Genel");
+    setFormPrice("");
+    setFormComparePrice("");
+    setFormStock("25");
+    setFormImageUrl("");
+    setFormDescription("");
+    setIsModalOpen(true);
+  };
+
+  const openEditProductModal = (prod: AdminProduct) => {
+    setEditingProduct(prod);
+    setFormTitle(prod.title);
+    setFormBarcode(prod.barcode);
+    setFormCategory(prod.category);
+    setFormPrice(String(prod.price || ""));
+    setFormComparePrice(prod.comparePrice ? String(prod.comparePrice) : "");
+    setFormStock(String(prod.stock ?? 0));
+    setFormImageUrl(prod.image_url);
+    setFormDescription(prod.description);
+    setIsModalOpen(true);
+  };
+
+  const handleImageFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingImage(true);
+    try {
+      const ext = file.name.split(".").pop() || "jpg";
+      const safeName = `${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}.${ext}`;
+      const filePath = `products/${safeName}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("product-images")
+        .upload(filePath, file, {
+          cacheControl: "3600",
+          upsert: false,
+        });
+
+      if (uploadErr) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") {
+            setFormImageUrl(reader.result);
+          }
+        };
+        reader.readAsDataURL(file);
+        alert(
+          "Storage yükleme uyarısı (" +
+            uploadErr.message +
+            "). Görsel önizlemeye alındı; Supabase'de 'product-images' bucket'ını public açarsanız doğrudan URL kaydedilir."
+        );
+      } else {
+        const { data: publicData } = supabase.storage
+          .from("product-images")
+          .getPublicUrl(filePath);
+        if (publicData?.publicUrl) {
+          setFormImageUrl(publicData.publicUrl);
+        }
+      }
+    } finally {
+      setUploadingImage(false);
+      e.target.value = "";
+    }
+  };
+
+  async function handleSaveProduct(e: React.FormEvent) {
+    e.preventDefault();
+    if (!formTitle.trim()) return;
+
+    setSaving(true);
+    const numericPrice = Number(String(formPrice).replace(",", ".")) || 0;
+    const numericStock = Number(formStock) || 0;
+    const cleanBarcode = formBarcode.trim();
+
+    const payload: Record<string, any> = {
+      product_name: formTitle.trim(),
+      barcode: cleanBarcode,
+      category: formCategory.trim() || "Öne Çıkanlar",
+      sale_price: numericPrice,
+      stock_quantity: numericStock,
+      image_url: formImageUrl.trim(),
+    };
+
+    try {
+      if (editingProduct) {
+        const matchCol = editingProduct.masterSku
+          ? "master_sku"
+          : editingProduct.barcode
+          ? "barcode"
+          : "master_sku";
+        const matchVal = editingProduct.masterSku || editingProduct.barcode;
+
+        if (!matchVal) {
+          alert(
+            "Bu kayıt için master_sku veya barkod değeri bulunamadı; güncelleme yapılamıyor."
+          );
+          return;
+        }
+
+        const { error } = await supabase
+          .from("master_products")
+          .update(payload)
+          .eq(matchCol, matchVal);
+
+        if (error) {
+          alert("Güncelleme hatası: " + error.message);
+        } else {
+          setIsModalOpen(false);
+          await fetchProducts();
+        }
+      } else {
+        const insertPayload = {
+          ...payload,
+          master_sku:
+            cleanBarcode ||
+            `SKU-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        };
+
+        const { error } = await supabase
+          .from("master_products")
+          .insert([insertPayload]);
+
+        if (error) {
+          alert("Ekleme hatası: " + error.message);
+        } else {
+          setIsModalOpen(false);
+          await fetchProducts();
+        }
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteProduct(prod: AdminProduct) {
+    if (!confirm(`"${prod.title}" ürününü silmek istediğinize emin misiniz?`))
+      return;
+
+    const matchCol = prod.masterSku
+      ? "master_sku"
+      : prod.barcode
+      ? "barcode"
+      : "master_sku";
+    const matchVal = prod.masterSku || prod.barcode;
+
+    if (!matchVal) {
+      alert("Bu kayıt için master_sku veya barkod bulunamadı.");
+      return;
+    }
+
+    const { error } = await supabase
+      .from("master_products")
+      .delete()
+      .eq(matchCol, matchVal);
+
+    if (!error) {
+      setProducts((prev) =>
+        prev.filter((p) => (p.masterSku || p.barcode) !== matchVal)
+      );
+    } else {
+      alert("Silme hatası: " + error.message);
+    }
+  }
+
+  const copyBarcode = (code: string) => {
+    if (!code) return;
+    navigator.clipboard?.writeText(code);
+    setCopiedBarcode(code);
+    setTimeout(() => setCopiedBarcode(null), 1800);
+  };
 
   const categories = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(["Tümü"]);
     products.forEach((p) => {
       if (p.category) set.add(p.category);
     });
-    return ["ALL", ...Array.from(set)];
+    return Array.from(set);
   }, [products]);
 
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
-      const catOk =
-        selectedCategory === "ALL" || p.category === selectedCategory;
-      const q = searchQuery.trim().toLowerCase();
-      const searchOk =
+      const matchesCat =
+        categoryFilter === "Tümü" || p.category === categoryFilter;
+      const q = searchTerm.trim().toLowerCase();
+      const matchesSearch =
         !q ||
         p.title.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q);
-      return catOk && searchOk;
+      return matchesCat && matchesSearch;
     });
-  }, [products, selectedCategory, searchQuery]);
+  }, [products, categoryFilter, searchTerm]);
 
-  const jsonLdPayload = useMemo(() => {
-    const seoList: SeoCatalogProduct[] = filteredProducts.map((p) => ({
-      title: p.title,
-      sku: p.sku,
-      barcode: p.barcode,
-      price: p.price,
-      stock: p.stock,
-      image_url: p.image_url,
-      category: p.category,
-      avgRating: reviewStatsBySku[p.sku]?.avg,
-      reviewCount: reviewStatsBySku[p.sku]?.count,
-    }));
-    return buildStoreJsonLd(seoList, locale);
-  }, [filteredProducts, reviewStatsBySku, locale]);
-
-  const addToCart = (product: StoreProductItem) => {
-    if (product.stock <= 0) return;
-    setCart((prev) => {
-      const found = prev.find((item) => item.product.sku === product.sku);
-      if (found) {
-        return prev.map((item) =>
-          item.product.sku === product.sku
-            ? { ...item, qty: item.qty + 1 }
-            : item
-        );
-      }
-      return [...prev, { product, qty: 1 }];
-    });
-  };
-
-  const updateCartQty = (sku: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((item) =>
-          item.product.sku === sku
-            ? { ...item, qty: Math.max(0, item.qty + delta) }
-            : item
-        )
-        .filter((item) => item.qty > 0)
+  const filteredOrders = useMemo(() => {
+    if (orderStatusFilter === "Tümü") return orders;
+    return orders.filter(
+      (o) => (o.status || "Hazırlanıyor") === orderStatusFilter
     );
+  }, [orders, orderStatusFilter]);
+
+  const stats = useMemo(() => {
+    const totalStock = products.reduce((s, p) => s + (p.stock || 0), 0);
+    const lowStockCount = products.filter((p) => p.stock <= 5).length;
+    const totalRevenue = orders.reduce(
+      (s, o) => s + (Number(o.total_amount) || 0),
+      0
+    );
+    const activeSubs = subscriptions.filter(
+      (sub) => sub.status === "active"
+    ).length;
+
+    return {
+      productCount: products.length,
+      totalStock,
+      lowStockCount,
+      orderCount: orders.length,
+      totalRevenue,
+      activeSubs,
+    };
+  }, [products, orders, subscriptions]);
+
+  const getOrderBadgeStyle = (status?: string) => {
+    switch (status || "Hazırlanıyor") {
+      case "Kargolandı":
+        return "bg-sky-50 text-sky-700 border-sky-200";
+      case "Teslim Edildi":
+        return "bg-emerald-50 text-emerald-700 border-emerald-200";
+      case "İptal":
+        return "bg-rose-50 text-rose-700 border-rose-200";
+      default:
+        return "bg-amber-50 text-amber-800 border-amber-200";
+    }
   };
 
-  const totalCartCount = useMemo(
-    () => cart.reduce((acc, item) => acc + item.qty, 0),
-    [cart]
-  );
+  // Kilitli Giriş Ekranı
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+        <form
+          onSubmit={handleAdminLogin}
+          className="w-full max-w-sm bg-slate-900 border border-white/10 rounded-3xl p-6 space-y-4 shadow-2xl"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#0057FF] flex items-center justify-center">
+              <Lock className="w-4 h-4 text-white" />
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                PASAJDANAL LLC (USA) • YETKİLİ GİRİŞİ
+              </p>
+              <h1 className="text-base font-black">Yönetim Paneli Kilidi</h1>
+            </div>
+          </div>
 
-  const totalCartTry = useMemo(
-    () => cart.reduce((acc, item) => acc + item.product.price * item.qty, 0),
-    [cart]
-  );
+          <p className="text-xs text-slate-400">
+            Mağaza yönetimine erişmek için yönetici şifresini girin.
+          </p>
 
-  return (
-    <div dir={localeConfig.dir} className="min-h-screen flex flex-col">
-      {/* Arama Motorları İçin Otomatik JSON-LD Şeması */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPayload) }}
-      />
-
-      {/* Üst Kurumsal & Çok Dilli Bar (Yönetim linki tamamen kaldırıldı) */}
-      <div className="bg-slate-950 text-white text-xs border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span className="font-semibold">{t.companyBadge}</span>
-            <span className="hidden md:inline text-slate-400">•</span>
-            <span className="hidden md:inline text-slate-300">
-              {t.brandTagline}
-            </span>
+          <div>
+            <input
+              type="password"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="Yönetici Şifresi / PIN"
+              autoFocus
+              className="w-full bg-slate-950 border border-white/15 focus:border-[#0057FF] rounded-xl px-3.5 py-2.5 text-sm outline-none"
+            />
+            {pinError && (
+              <p className="text-xs font-semibold text-rose-400 mt-1.5">
+                {pinError}
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="inline-flex items-center gap-1 bg-white/10 rounded-lg px-2 py-1">
-              <Globe className="w-3.5 h-3.5 text-sky-300" />
-              {(Object.keys(LOCALE_CONFIGS) as SupportedLocale[]).map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => handleLocaleChange(loc)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase transition ${
-                    locale === loc
-                      ? "bg-[#0057FF] text-white"
-                      : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  {LOCALE_CONFIGS[loc].flag}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setIsCartOpen(true)}
-              className="inline-flex items-center gap-1.5 bg-[#0057FF] hover:bg-blue-600 text-white font-bold px-3 py-1 rounded-lg transition"
+            <a
+              href="/"
+              className="flex-1 text-center bg-white/10 hover:bg-white/15 text-slate-200 font-bold py-2.5 rounded-xl text-xs transition"
             >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span>{totalCartCount}</span>
+              Mağazaya Dön
+            </a>
+            <button
+              type="submit"
+              className="flex-1 bg-[#0057FF] hover:bg-blue-600 text-white font-bold py-2.5 rounded-xl text-xs transition"
+            >
+              Giriş Yap
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans antialiased">
+      {/* Üst Bar */}
+      <header className="sticky top-0 z-30 bg-slate-950 text-white border-b border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <a
+              href="/"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300 hover:text-white bg-white/10 px-3 py-1.5 rounded-full transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Mağazaya Dön</span>
+            </a>
+            <div className="h-5 w-px bg-white/15 hidden sm:block" />
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-[#0057FF] flex items-center justify-center font-black text-sm">
+                P
+              </div>
+              <span className="font-black tracking-tight text-sm sm:text-base">
+                PASAJDANAL • YÖNETİM PANELİ
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={fetchAllData}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 transition"
+              title="Verileri Yenile"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${loading ? "animate-spin" : ""}`}
+              />
+            </button>
+            <button
+              onClick={() => setIsBulkOpen(true)}
+              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span className="hidden sm:inline">Toplu Barkod / Ürün</span>
+            </button>
+            <button
+              onClick={openNewProductModal}
+              className="bg-[#0057FF] hover:bg-blue-600 text-white font-bold text-xs sm:text-sm px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Yeni Ürün Ekle</span>
+            </button>
+            <button
+              onClick={handleAdminLogout}
+              className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-600 text-rose-200 hover:text-white transition"
+              title="Kilitle / Çıkış Yap"
+            >
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* Marka Başlığı & Arama */}
-      <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#0057FF] text-white flex items-center justify-center font-black text-lg shadow-xs">
-              P
-            </div>
-            <div>
-              <h1 className="text-lg font-black tracking-tight text-slate-950">
-                PASAJDANAL
-              </h1>
-              <p className="text-[11px] font-semibold text-slate-500">
-                {COMPANY_DISPLAY_NAME}
-              </p>
-            </div>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+        {/* Özet Metrik Kartları */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4">
+            <p className="text-xs font-semibold text-slate-500">Toplam Ürün</p>
+            <p className="text-2xl font-black text-slate-950 mt-1">
+              {stats.productCount}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Toplam Stok:{" "}
+              <strong className="text-slate-800">{stats.totalStock}</strong>{" "}
+              adet
+              {stats.lowStockCount > 0 && (
+                <span className="text-amber-600 font-bold ml-1.5">
+                  ({stats.lowStockCount} kritik)
+                </span>
+              )}
+            </p>
           </div>
 
-          <div className="relative flex-1 max-w-xl">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t.searchPlaceholder}
-              className="w-full bg-slate-100 focus:bg-white border border-transparent focus:border-[#0057FF] rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none transition"
-            />
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4">
+            <p className="text-xs font-semibold text-slate-500">
+              Toplam Sipariş
+            </p>
+            <p className="text-2xl font-black text-slate-950 mt-1">
+              {stats.orderCount}
+            </p>
+            <p className="text-[11px] text-emerald-600 font-bold mt-1">
+              Ciro:{" "}
+              {stats.totalRevenue.toLocaleString("tr-TR", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}{" "}
+              ₺
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4">
+            <p className="text-xs font-semibold text-slate-500">
+              Aktif Abonelik
+            </p>
+            <p className="text-2xl font-black text-[#0057FF] mt-1">
+              {stats.activeSubs}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              %12 indirimli düzenli gönderim
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4">
+            <p className="text-xs font-semibold text-slate-500">
+              Müşteri Talep Kaydı
+            </p>
+            <p className="text-2xl font-black text-slate-950 mt-1">
+              {demandLogs.length}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Arama, filtre & asistan etkileşimi
+            </p>
           </div>
         </div>
 
-        {/* Kategori Filtreleri */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-3 flex items-center gap-2 overflow-x-auto">
-          {categories.map((cat) => {
-            const active = selectedCategory === cat;
+        {/* Sekme Navigasyonu */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+          {[
+            { id: "products", label: "Ürünler & Barkodlar", icon: Package },
+            { id: "orders", label: "Siparişler", icon: ShoppingBag },
+            { id: "subscriptions", label: "Abonelikler", icon: RefreshCw },
+            { id: "demand", label: "Talep Analizi", icon: BarChart3 },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
             return (
               <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition ${
                   active
-                    ? "bg-slate-950 text-white"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    ? "bg-slate-950 text-white shadow-xs"
+                    : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/70"
                 }`}
               >
-                {cat === "ALL" ? t.allCategories : cat}
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
               </button>
             );
           })}
         </div>
-      </header>
 
-      {/* Ürün Vitrini */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7">
-        {loading ? (
-          <div className="text-center py-16 text-sm text-slate-500">
-            {locale === "tr" ? "Katalog yükleniyor..." : "Loading catalog..."}
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
-            {filteredProducts.map((prod) => {
-              const rStat = reviewStatsBySku[prod.sku];
-              return (
-                <article
-                  key={prod.sku}
-                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex flex-col justify-between hover:border-[#0057FF]/50 transition"
+        {/* SEKME 1: ÜRÜNLER & BARKODLAR */}
+        {activeTab === "products" && (
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-200/80 rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Ürün adı, barkod veya kategori ile ara..."
+                  className="w-full bg-slate-100 focus:bg-white border border-transparent focus:border-[#0057FF] rounded-xl pl-10 pr-4 py-2 text-sm outline-none transition"
+                />
+              </div>
+
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 outline-none focus:border-[#0057FF]"
+              >
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {loading ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
+                Ürünler yükleniyor...
+              </div>
+            ) : filteredProducts.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
+                <p className="text-sm font-bold text-slate-800">
+                  Gösterilecek ürün bulunamadı.
+                </p>
+                <button
+                  onClick={openNewProductModal}
+                  className="bg-[#0057FF] text-white text-xs font-bold px-4 py-2 rounded-xl"
                 >
-                  <div
-                    onClick={() => setSelectedProduct(prod)}
-                    className="cursor-pointer space-y-2.5"
+                  İlk Ürünü Ekle
+                </button>
+              </div>
+            ) : (
+              <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500">
+                        <th className="py-3.5 px-4">Görsel</th>
+                        <th className="py-3.5 px-4">Ürün Adı & Kategori</th>
+                        <th className="py-3.5 px-4">Barkod</th>
+                        <th className="py-3.5 px-4">Fiyat</th>
+                        <th className="py-3.5 px-4">Stok</th>
+                        <th className="py-3.5 px-4 text-right">İşlemler</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                      {filteredProducts.map((prod) => (
+                        <tr
+                          key={prod.id}
+                          className="hover:bg-blue-50/30 transition"
+                        >
+                          <td className="py-3 px-4">
+                            <div className="w-14 h-14 rounded-xl bg-white border border-slate-200/80 p-1 flex items-center justify-center overflow-hidden">
+                              {prod.image_url ? (
+                                <img
+                                  src={prod.image_url}
+                                  alt={prod.title}
+                                  className="w-full h-full object-contain"
+                                />
+                              ) : (
+                                <ImageIcon className="w-5 h-5 text-slate-300" />
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 max-w-xs">
+                            <p className="font-bold text-slate-900 line-clamp-2">
+                              {prod.title}
+                            </p>
+                            <span className="inline-block mt-1 text-[10px] font-bold bg-blue-50 text-[#0057FF] px-2 py-0.5 rounded-md">
+                              {prod.category}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4">
+                            {prod.barcode ? (
+                              <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded-lg font-mono text-xs text-slate-800">
+                                <Barcode className="w-3.5 h-3.5 text-slate-500" />
+                                <span>{prod.barcode}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => copyBarcode(prod.barcode)}
+                                  title="Barkodu Kopyala"
+                                  className="text-slate-500 hover:text-[#0057FF] ml-0.5"
+                                >
+                                  {copiedBarcode === prod.barcode ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400 italic">
+                                Barkod yok
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 font-black text-slate-900 whitespace-nowrap">
+                            {prod.price.toLocaleString("tr-TR", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}{" "}
+                            ₺
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full ${
+                                prod.stock <= 0
+                                  ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                  : prod.stock <= 5
+                                  ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                  : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              }`}
+                            >
+                              {prod.stock <= 5 && (
+                                <AlertTriangle className="w-3 h-3" />
+                              )}
+                              {prod.stock} adet
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                onClick={() => openEditProductModal(prod)}
+                                className="p-2 rounded-xl bg-slate-100 hover:bg-[#0057FF] text-slate-700 hover:text-white transition"
+                                title="Düzenle"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteProduct(prod)}
+                                className="p-2 rounded-xl bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white transition"
+                                title="Sil"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SEKME 2: SİPARİŞLER & DURUM GÜNCELLEME */}
+        {activeTab === "orders" && (
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  "Tümü",
+                  "Hazırlanıyor",
+                  "Kargolandı",
+                  "Teslim Edildi",
+                  "İptal",
+                ].map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setOrderStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      orderStatusFilter === st
+                        ? "bg-[#0057FF] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
                   >
-                    <div className="aspect-square rounded-xl bg-slate-50 border border-slate-100 p-3 flex items-center justify-center overflow-hidden">
-                      {prod.image_url ? (
-                        <img
-                          src={prod.image_url}
-                          alt={`${prod.title} - PASAJDANAL (${
-                            prod.barcode || prod.sku
-                          })`}
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <span className="text-xs font-bold text-slate-400">
-                          PASAJDANAL
-                        </span>
-                      )}
-                    </div>
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs font-semibold text-slate-500">
+                Gösterilen: {filteredOrders.length} sipariş
+              </span>
+            </div>
 
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-bold bg-blue-50 text-[#0057FF] px-2 py-0.5 rounded-md truncate">
-                        {prod.category}
+            <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs">
+              {filteredOrders.length === 0 ? (
+                <div className="p-10 text-center text-sm text-slate-500">
+                  Bu filtreye uygun sipariş bulunmuyor.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredOrders.map((ord) => {
+                    const currentStatus = (ord.status ||
+                      "Hazırlanıyor") as OrderStatus;
+                    const isBusy = updatingOrderId === ord.id;
+
+                    return (
+                      <div
+                        key={ord.id}
+                        className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-black bg-blue-50 text-[#0057FF] px-2.5 py-0.5 rounded-md">
+                              {ord.order_number}
+                            </span>
+                            <span
+                              className={`text-[11px] font-black border px-2.5 py-0.5 rounded-full ${getOrderBadgeStyle(
+                                currentStatus
+                              )}`}
+                            >
+                              {currentStatus}
+                            </span>
+                            <span className="font-bold text-sm text-slate-900">
+                              {ord.customer_name}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              • {ord.city}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            Tel: {ord.customer_phone} • Adres:{" "}
+                            {ord.shipping_address}
+                          </p>
+                          {ord.tracking_code && (
+                            <p className="text-xs font-mono font-bold text-sky-700">
+                              Kargo Takip: {ord.tracking_code}
+                            </p>
+                          )}
+                          {Array.isArray(ord.items) && ord.items.length > 0 && (
+                            <p className="text-xs text-slate-700 font-medium pt-0.5">
+                              Ürünler:{" "}
+                              {ord.items
+                                .map(
+                                  (it: any) =>
+                                    `${it.title} (x${it.quantity}${
+                                      it.barcode
+                                        ? ` • Barkod: ${it.barcode}`
+                                        : ""
+                                    })`
+                                )
+                                .join(", ")}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+                          <div className="flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5">
+                            <Truck className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            <input
+                              value={
+                                trackingDrafts[ord.id] ?? ord.tracking_code ?? ""
+                              }
+                              onChange={(e) =>
+                                setTrackingDrafts((prev) => ({
+                                  ...prev,
+                                  [ord.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Kargo takip no"
+                              className="bg-transparent text-xs font-mono w-32 outline-none text-slate-800"
+                            />
+                          </div>
+
+                          <select
+                            disabled={isBusy}
+                            value={currentStatus}
+                            onChange={(e) =>
+                              handleUpdateOrderStatus(
+                                ord,
+                                e.target.value as OrderStatus
+                              )
+                            }
+                            className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-[#0057FF]"
+                          >
+                            <option value="Hazırlanıyor">Hazırlanıyor</option>
+                            <option value="Kargolandı">Kargolandı</option>
+                            <option value="Teslim Edildi">Teslim Edildi</option>
+                            <option value="İptal">İptal</option>
+                          </select>
+
+                          <div className="text-right min-w-[95px]">
+                            <p className="text-base font-black text-slate-950">
+                              {Number(ord.total_amount || 0).toLocaleString(
+                                "tr-TR",
+                                {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                }
+                              )}{" "}
+                              ₺
+                            </p>
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              {ord.payment_method === "havale_eft"
+                                ? "Havale / EFT"
+                                : "Kapıda Ödeme"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* SEKME 3: ABONELİKLER */}
+        {activeTab === "subscriptions" && (
+          <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs">
+            {subscriptions.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                Henüz düzenli gönderim aboneliği bulunmuyor.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {subscriptions.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-black bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded-md">
+                          {sub.subscription_code}
+                        </span>
+                        <span className="font-bold text-sm text-slate-900">
+                          {sub.customer_name}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          • Her {sub.interval_days} günde bir
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Sonraki Teslimat:{" "}
+                        <strong className="text-slate-800">
+                          {sub.next_delivery_date}
+                        </strong>{" "}
+                        • {sub.city} ({sub.customer_phone})
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-base font-black text-[#0057FF]">
+                        {Number(sub.recurring_total || 0).toLocaleString(
+                          "tr-TR",
+                          {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          }
+                        )}{" "}
+                        ₺ / dönem
+                      </p>
+                      <span className="text-[11px] font-bold uppercase text-emerald-600">
+                        {sub.status}
                       </span>
-                      {rStat && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-amber-600 shrink-0">
-                          <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
-                          {rStat.avg} ({rStat.count})
-                        </span>
-                      )}
                     </div>
-
-                    <h2 className="text-xs sm:text-sm font-bold text-slate-900 line-clamp-2">
-                      {prod.title}
-                    </h2>
                   </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
-                  <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <span className="text-sm sm:text-base font-black text-slate-950">
-                      {formatLocalizedPrice(prod.price, locale)}
+        {/* SEKME 4: TALEP ANALİZİ */}
+        {activeTab === "demand" && (
+          <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs">
+            {demandLogs.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                Henüz talep analizi kaydı oluşmadı. Mağazada arama, kategori
+                filtreleme veya Kadir ile sohbet yapıldığında burada listelenir.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs sm:text-sm">
+                {demandLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="p-3.5 px-5 flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-[10px] font-black uppercase bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md shrink-0">
+                        {log.event_type}
+                      </span>
+                      <span className="font-semibold text-slate-900 truncate">
+                        {log.query_text}
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-500 shrink-0">
+                      Eşleşme: <strong>{log.matched_count}</strong>
                     </span>
-
-                    <button
-                      type="button"
-                      disabled={prod.stock <= 0}
-                      onClick={() => addToCart(prod)}
-                      className="bg-[#0057FF] hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold px-3 py-2 rounded-xl transition"
-                    >
-                      {prod.stock > 0 ? t.addToCart : t.outOfStock}
-                    </button>
                   </div>
-                </article>
-              );
-            })}
+                ))}
+              </div>
+            )}
           </div>
         )}
       </main>
 
-      {/* Alt Kurumsal Bilgi (Yönetim linki yok — sadece PASAJDANAL LLC USA) */}
-      <footer className="bg-slate-950 text-slate-300 text-xs border-t border-white/10 mt-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{t.footerLegal}</span>
-          </div>
-          <span className="font-mono text-[11px] text-slate-400">
-            pasajdanal.com • {COMPANY_DISPLAY_NAME}
-          </span>
-        </div>
-      </footer>
-
-      {/* Ürün Detay & Doğrulanmış Müşteri Yorumları Modalı */}
-      {selectedProduct && (
+      {/* TOPLU BARKOD / ÜRÜN İÇE AKTARMA MODALI */}
+      {isBulkOpen && (
         <div
-          onClick={() => setSelectedProduct(null)}
+          onClick={() => setIsBulkOpen(false)}
           className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200"
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-4"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <span className="text-[11px] font-bold text-[#0057FF]">
-                  {selectedProduct.category}
-                </span>
-                <h3 className="text-base font-black text-slate-950 mt-0.5">
-                  {selectedProduct.title}
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  {COMPANY_DISPLAY_NAME} • SKU: {selectedProduct.sku}
-                </p>
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2.5">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h2 className="text-lg font-black text-slate-950">
+                    Toplu Barkod & Ürün İçe Aktarımı
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Her satıra:{" "}
+                    <code className="bg-slate-100 px-1.5 py-0.5 rounded">
+                      Barkod | Ürün Adı | Kategori | Fiyat | Stok | Görsel URL
+                    </code>
+                  </p>
+                </div>
               </div>
               <button
-                type="button"
-                onClick={() => setSelectedProduct(null)}
+                onClick={() => setIsBulkOpen(false)}
                 className="p-1.5 rounded-full hover:bg-slate-100"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="mt-4 flex items-center justify-between">
-              <span className="text-lg font-black text-slate-950">
-                {formatLocalizedPrice(selectedProduct.price, locale)}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="cursor-pointer inline-flex items-center gap-1.5 bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-[#0057FF] border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold transition">
+                <Upload className="w-3.5 h-3.5" />
+                <span>CSV / TXT Dosyası Seç</span>
+                <input
+                  type="file"
+                  accept=".csv,.txt,.tsv"
+                  onChange={handleBulkCsvFile}
+                  className="hidden"
+                />
+              </label>
+
               <button
                 type="button"
-                disabled={selectedProduct.stock <= 0}
-                onClick={() => {
-                  addToCart(selectedProduct);
-                  setSelectedProduct(null);
-                }}
-                className="bg-[#0057FF] hover:bg-blue-700 disabled:bg-slate-200 text-white text-xs font-bold px-4 py-2 rounded-xl"
+                onClick={() =>
+                  setBulkRawText(
+                    `8690001112223 | ENA LAB C Vitamini Serum 30 ml | Kişisel Bakım | 349.00 | 40 | https://example.com/serum.jpg\n8690001112224 | Madam Cosmo Tırnak Bakım Serumu 10 ml | Kozmetik | 199.00 | 30 | `
+                  )
+                }
+                className="text-xs font-bold text-[#0057FF] hover:underline"
               >
-                {selectedProduct.stock > 0 ? t.addToCart : t.outOfStock}
+                Örnek Satırları Doldur
               </button>
             </div>
 
-            <VerifiedProductReviews
-              productSku={selectedProduct.sku}
-              locale={locale}
-              reviews={reviews.filter(
-                (r) => r.product_sku === selectedProduct.sku
-              )}
-              onReviewAdded={(newRev) => setReviews((prev) => [newRev, ...prev])}
+            <textarea
+              rows={6}
+              value={bulkRawText}
+              onChange={(e) => setBulkRawText(e.target.value)}
+              placeholder={
+                "8691234567890 | Örnek Ürün Adı | Kategori | 299.90 | 20 | https://..."
+              }
+              className="w-full border border-slate-200 rounded-2xl p-3.5 text-xs font-mono focus:border-[#0057FF] outline-none"
             />
+
+            {parsedBulkItems.length > 0 && (
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
+                <p className="text-xs font-black text-slate-800">
+                  Aktarıma Hazır {parsedBulkItems.length} Ürün Önizlemesi:
+                </p>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/70 text-xs">
+                  {parsedBulkItems.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="py-1.5 flex items-center justify-between gap-2"
+                    >
+                      <span className="font-mono text-slate-600">
+                        {item.barcode || "BARKOD-YOK"}
+                      </span>
+                      <span className="font-bold text-slate-900 truncate flex-1">
+                        {item.title}
+                      </span>
+                      <span className="text-slate-600">{item.category}</span>
+                      <span className="font-black text-[#0057FF]">
+                        {item.price.toFixed(2)} ₺
+                      </span>
+                      <span className="text-slate-600">{item.stock} adet</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsBulkOpen(false)}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                İptal
+              </button>
+              <button
+                type="button"
+                disabled={bulkImporting || parsedBulkItems.length === 0}
+                onClick={handleBulkImport}
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl text-xs sm:text-sm transition shadow-sm"
+              >
+                {bulkImporting
+                  ? "Aktarılıyor..."
+                  : `${parsedBulkItems.length} Ürünü Sisteme Aktar`}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Sepet Çekmecesi */}
-      {isCartOpen && (
+      {/* ÜRÜN EKLEME / DÜZENLEME MODALI */}
+      {isModalOpen && (
         <div
-          onClick={() => setIsCartOpen(false)}
-          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex justify-end"
+          onClick={() => setIsModalOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-md h-full p-5 flex flex-col justify-between shadow-2xl"
+            className="bg-white rounded-3xl max-w-xl w-full max-h-[92vh] overflow-y-auto p-6 sm:p-7 shadow-2xl border border-slate-200"
           >
-            <div className="space-y-4 overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 className="text-base font-black text-slate-950">
-                  {locale === "tr" ? "Sepetiniz" : "Shopping Cart"} (
-                  {totalCartCount})
-                </h3>
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
+              <h2 className="text-lg font-black text-slate-950">
+                {editingProduct ? "Ürünü Düzenle" : "Yeni Ürün Ekle"}
+              </h2>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="p-1.5 rounded-full hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProduct} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Ürün Adı *
+                </label>
+                <input
+                  required
+                  value={formTitle}
+                  onChange={(e) => setFormTitle(e.target.value)}
+                  placeholder="Örn: ENA LAB C Vitamini Serum 30 ml"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:border-[#0057FF] outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Barkod / SKU
+                  </label>
+                  <input
+                    value={formBarcode}
+                    onChange={(e) => setFormBarcode(e.target.value)}
+                    placeholder="Örn: 8690000000001"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono focus:border-[#0057FF] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Kategori
+                  </label>
+                  <input
+                    value={formCategory}
+                    onChange={(e) => setFormCategory(e.target.value)}
+                    placeholder="Örn: Kişisel Bakım"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:border-[#0057FF] outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Satış Fiyatı (₺) *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={formPrice}
+                    onChange={(e) => setFormPrice(e.target.value)}
+                    placeholder="299.00"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:border-[#0057FF] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Liste Fiyatı (₺)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={formComparePrice}
+                    onChange={(e) => setFormComparePrice(e.target.value)}
+                    placeholder="349.00"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:border-[#0057FF] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Stok Adedi *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    value={formStock}
+                    onChange={(e) => setFormStock(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:border-[#0057FF] outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Ürün Görseli (Dosya Yükleme + URL + Önizleme) */}
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-800">
+                    Ürün Görseli
+                  </label>
+                  <label className="cursor-pointer inline-flex items-center gap-1.5 bg-white hover:bg-blue-50 text-[#0057FF] border border-blue-200 px-3 py-1.5 rounded-xl text-xs font-bold transition">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {uploadingImage ? "Yükleniyor..." : "Cihazdan Görsel Seç"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleImageFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <input
+                  value={formImageUrl}
+                  onChange={(e) => setFormImageUrl(e.target.value)}
+                  placeholder="https://... görsel bağlantısı veya sağ üstten dosya yükleyin"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:border-[#0057FF] outline-none"
+                />
+
+                {formImageUrl && (
+                  <div className="flex items-center gap-3 pt-1">
+                    <img
+                      src={formImageUrl}
+                      alt="Önizleme"
+                      className="w-16 h-16 object-contain bg-white border border-slate-200 rounded-xl p-1"
+                    />
+                    <span className="text-[11px] text-emerald-700 font-semibold">
+                      Görsel önizlemesi hazır
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Ürün Açıklaması
+                </label>
+                <textarea
+                  rows={3}
+                  value={formDescription}
+                  onChange={(e) => setFormDescription(e.target.value)}
+                  placeholder="Ürün özellikleri, kullanım talimatı veya öne çıkan detaylar..."
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:border-[#0057FF] outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsCartOpen(false)}
-                  className="p-1.5 rounded-full hover:bg-slate-100"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition"
                 >
-                  <X className="w-4 h-4" />
+                  İptal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || uploadingImage}
+                  className="bg-[#0057FF] hover:bg-blue-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl text-xs sm:text-sm transition shadow-sm"
+                >
+                  {saving
+                    ? "Kaydediliyor..."
+                    : editingProduct
+                    ? "Değişiklikleri Kaydet"
+                    : "Ürünü Kaydet"}
                 </button>
               </div>
-
-              {cart.length === 0 ? (
-                <p className="text-xs text-slate-500 py-8 text-center">
-                  {locale === "tr" ? "Sepetiniz boş." : "Your cart is empty."}
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {cart.map((item) => (
-                    <div
-                      key={item.product.sku}
-                      className="py-3 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {item.product.title}
-                        </p>
-                        <p className="text-[11px] font-semibold text-[#0057FF]">
-                          {formatLocalizedPrice(
-                            item.product.price * item.qty,
-                            locale
-                          )}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => updateCartQty(item.product.sku, -1)}
-                          className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="text-xs font-bold w-5 text-center">
-                          {item.qty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateCartQty(item.product.sku, 1)}
-                          className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="border-t border-slate-200 pt-4 space-y-2">
-              <div className="flex items-center justify-between text-sm font-black">
-                <span>{locale === "tr" ? "Ara Toplam" : "Subtotal"}</span>
-                <span>{formatLocalizedPrice(totalCartTry, locale)}</span>
-              </div>
-              <p className="text-[11px] text-slate-500">{t.companyBadge}</p>
-            </div>
+            </form>
           </div>
         </div>
       )}
