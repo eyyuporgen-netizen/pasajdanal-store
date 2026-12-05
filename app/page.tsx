@@ -26,6 +26,7 @@ import {
   ImagePlus,
   LifeBuoy,
   CheckCircle2,
+  Home,
 } from "lucide-react";
 import {
   SupportedLocale,
@@ -64,6 +65,183 @@ interface KadirMessage {
   imagePreview?: string;
 }
 
+const PRODUCT_PHRASE_MAP: Array<{
+  pattern: RegExp;
+  en: string;
+  de: string;
+  ar: string;
+}> = [
+  {
+    pattern: /tırnak\s*törpüleme\s*aleti/gi,
+    en: "Nail Filing Tool",
+    de: "Nagelfeil-Werkzeug",
+    ar: "أداة برد الأظافر",
+  },
+  {
+    pattern: /tırnak\s*törpüsü/gi,
+    en: "Nail File",
+    de: "Nagelfeile",
+    ar: "مبرد أظافر",
+  },
+  {
+    pattern: /tırnak/gi,
+    en: "Nail",
+    de: "Nagel",
+    ar: "أظافر",
+  },
+  {
+    pattern: /törpüleme|törpü/gi,
+    en: "Filing",
+    de: "Feilen",
+    ar: "برد",
+  },
+  {
+    pattern: /aleti|alet/gi,
+    en: "Tool",
+    de: "Werkzeug",
+    ar: "أداة",
+  },
+  {
+    pattern: /büyük/gi,
+    en: "Large",
+    de: "Groß",
+    ar: "كبير",
+  },
+  {
+    pattern: /küçük/gi,
+    en: "Compact",
+    de: "Kompakt",
+    ar: "صغير",
+  },
+  {
+    pattern: /ledli|led/gi,
+    en: "LED",
+    de: "LED",
+    ar: "LED",
+  },
+  {
+    pattern: /saat\s*yanan/gi,
+    en: "Hour Burn",
+    de: "Stunden Brenndauer",
+    ar: "ساعة إضاءة",
+  },
+  {
+    pattern: /saat/gi,
+    en: "Hour",
+    de: "Stunde",
+    ar: "ساعة",
+  },
+  {
+    pattern: /yanan/gi,
+    en: "Glowing",
+    de: "Leuchtend",
+    ar: "مضيء",
+  },
+  {
+    pattern: /parfüm/gi,
+    en: "Perfume",
+    de: "Parfüm",
+    ar: "عطر",
+  },
+  {
+    pattern: /bay/gi,
+    en: "Men",
+    de: "Herren",
+    ar: "رجالي",
+  },
+  {
+    pattern: /bayan|kadın/gi,
+    en: "Women",
+    de: "Damen",
+    ar: "نسائي",
+  },
+  {
+    pattern: /cam/gi,
+    en: "Glass",
+    de: "Glas",
+    ar: "زجاج",
+  },
+  {
+    pattern: /parlatma/gi,
+    en: "Polishing",
+    de: "Polieren",
+    ar: "تلميع",
+  },
+  {
+    pattern: /manikür\s*&\s*pedikür/gi,
+    en: "Manicure & Pedicure",
+    de: "Maniküre & Pediküre",
+    ar: "مانيكير وباديكير",
+  },
+  {
+    pattern: /terazi|kantar/gi,
+    en: "Digital Scale",
+    de: "Digitale Waage",
+    ar: "ميزان رقمي",
+  },
+  {
+    pattern: /serum/gi,
+    en: "Serum",
+    de: "Serum",
+    ar: "سيروم",
+  },
+  {
+    pattern: /sabun/gi,
+    en: "Soap",
+    de: "Seife",
+    ar: "صابون",
+  },
+  {
+    pattern: /krem/gi,
+    en: "Cream",
+    de: "Creme",
+    ar: "كريم",
+  },
+  {
+    pattern: /şampuan/gi,
+    en: "Shampoo",
+    de: "Shampoo",
+    ar: "شامبو",
+  },
+  {
+    pattern: /seti|set/gi,
+    en: "Set",
+    de: "Set",
+    ar: "طقم",
+  },
+  {
+    pattern: /gülenyüz/gi,
+    en: "Smile",
+    de: "Smile",
+    ar: "سمايل",
+  },
+  {
+    pattern: /hassas/gi,
+    en: "Precision",
+    de: "Präzision",
+    ar: "دقيق",
+  },
+];
+
+function translateProductTitle(
+  rawTitle: string,
+  locale: SupportedLocale
+): string {
+  const cleanTitle = (rawTitle || "").trim();
+  if (!cleanTitle || locale === "tr") return cleanTitle;
+
+  const brandToken = "__PASAJDANAL_BRAND__";
+  let working = cleanTitle.replace(/pasajdanal/gi, brandToken);
+
+  for (const entry of PRODUCT_PHRASE_MAP) {
+    const replacement =
+      locale === "en" ? entry.en : locale === "de" ? entry.de : entry.ar;
+    working = working.replace(entry.pattern, replacement);
+  }
+
+  return working.replace(new RegExp(brandToken, "g"), "PASAJDANAL").trim();
+}
+
 function inferTextLocale(
   input: string,
   fallback: SupportedLocale
@@ -73,7 +251,11 @@ function inferTextLocale(
   if (/[\u0600-\u06FF]/.test(clean)) return "ar";
   if (/[çğıöşüÇĞİÖŞÜ]/.test(clean)) return "tr";
   const lower = clean.toLowerCase();
-  if (/\b(hello|hi|product|price|order|help|shipping|support)\b/i.test(lower))
+  if (
+    /\b(hello|hi|product|price|order|help|shipping|support|how are you)\b/i.test(
+      lower
+    )
+  )
     return "en";
   if (/\b(hallo|produkt|preis|bestellung|hilfe|versand)\b/i.test(lower))
     return "de";
@@ -94,14 +276,15 @@ export default function PasajdanalStorePage() {
   >([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  // 3D Ürün İnceleme Sahnesi
+  // Hologram + 3D Ürün İnceleme Sahnesi
   const [view3DEnabled, setView3DEnabled] = useState(true);
-  const [rotate3D, setRotate3D] = useState({ x: 10, y: -18 });
+  const [hologramMode, setHologramMode] = useState(true);
+  const [rotate3D, setRotate3D] = useState({ x: 12, y: -20 });
   const [zoom3D, setZoom3D] = useState(1);
   const [autoSpin3D, setAutoSpin3D] = useState(true);
   const [kadirAvatarBroken, setKadirAvatarBroken] = useState(false);
 
-  // Kadir Yapay Zeka Canlı Destek + Çok Dilli Ses + Görsel + Talep Formu
+  // Kadir Yapay Zeka Canlı Destek + Tüm Dillerde Erkek Ses + Görsel + Talep Formu
   const [isKadirOpen, setIsKadirOpen] = useState(false);
   const [kadirInput, setKadirInput] = useState("");
   const [kadirThinking, setKadirThinking] = useState(false);
@@ -126,6 +309,7 @@ export default function PasajdanalStorePage() {
     null
   );
 
+  const pageTopRef = useRef<HTMLDivElement | null>(null);
   const catalogRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -142,14 +326,86 @@ export default function PasajdanalStorePage() {
   const getKadirGreeting = (loc: SupportedLocale) => {
     switch (loc) {
       case "en":
-        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support agent (PASAJDANAL LLC USA). Ask me anything about products, 3D view, or your order in any language.";
+        return "Hi, I'm Kadir — PASAJDANAL's AI shopping & support agent (PASAJDANAL LLC USA). Ask me anything about products, 3D hologram view, or your order in any language.";
       case "de":
-        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL (PASAJDANAL LLC USA). Fragen Sie mich in jeder Sprache nach Produkten, 3D-Ansicht oder Bestellungen.";
+        return "Hallo, ich bin Kadir — der KI-Assistent von PASAJDANAL (PASAJDANAL LLC USA). Fragen Sie mich in jeder Sprache nach Produkten, 3D-Hologramm oder Bestellungen.";
       case "ar":
-        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL (PASAJDANAL LLC USA). اسألني بأي لغة عن المنتجات أو العرض ثلاثي الأبعاد أو طلبك.";
+        return "مرحباً، أنا قادر — مساعد الذكاء الاصطناعي لمتجر PASAJDANAL (PASAJDANAL LLC USA). اسألني بأي لغة عن المنتجات أو العرض ثلاثي الأبعاد الهولوغرافي أو طلبك.";
       default:
-        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka alışveriş ve destek asistanıyım (PASAJDANAL LLC USA). Hangi dilde sorarsan o dilde yanıtlarım; ürün, 3D inceleme veya talep kaydı için buradayım.";
+        return "Merhaba, ben Kadir — PASAJDANAL yapay zeka alışveriş ve destek asistanıyım (PASAJDANAL LLC USA). Hangi dilde sorarsan o dilde yanıtlarım; ürün, 3D hologram inceleme veya talep kaydı için buradayım.";
     }
+  };
+
+  const pickMaleVoiceForLocale = (
+    targetLocale: SupportedLocale
+  ): SpeechSynthesisVoice | null => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window))
+      return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    if (voices.length === 0) return null;
+
+    const langPrefixMap: Record<SupportedLocale, string[]> = {
+      tr: ["tr"],
+      en: ["en"],
+      de: ["de"],
+      ar: ["ar"],
+    };
+    const prefixes = langPrefixMap[targetLocale] || ["tr"];
+
+    const langVoices = voices.filter((v) =>
+      prefixes.some((p) => (v.lang || "").toLowerCase().startsWith(p))
+    );
+    const pool = langVoices.length > 0 ? langVoices : voices;
+
+    const maleHints = [
+      "male",
+      "man",
+      "erkek",
+      "david",
+      "mark",
+      "daniel",
+      "arthur",
+      "james",
+      "george",
+      "stefan",
+      "martin",
+      "lukas",
+      "ahmet",
+      "emre",
+      "yusuf",
+      "kerem",
+      "hamed",
+      "tarik",
+      "naayef",
+      "zeki",
+    ];
+    const femaleHints = [
+      "female",
+      "woman",
+      "kadın",
+      "zira",
+      "samantha",
+      "victoria",
+      "hazel",
+      "susan",
+      "hedda",
+      "katja",
+      "yelda",
+      "salma",
+      "laila",
+    ];
+
+    const scored = pool.map((v) => {
+      const nameLower = `${v.name} ${v.voiceURI}`.toLowerCase();
+      let score = 0;
+      if (maleHints.some((h) => nameLower.includes(h))) score += 10;
+      if (femaleHints.some((h) => nameLower.includes(h))) score -= 10;
+      if (!v.localService) score += 1;
+      return { voice: v, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0]?.voice || pool[0] || null;
   };
 
   const speakKadirText = (
@@ -171,7 +427,13 @@ export default function PasajdanalStorePage() {
         ar: "ar-SA",
       };
       utter.lang = langMap[targetLocale] || "tr-TR";
-      utter.rate = 1.02;
+      const chosenMaleVoice = pickMaleVoiceForLocale(targetLocale);
+      if (chosenMaleVoice) {
+        utter.voice = chosenMaleVoice;
+      }
+      // Tüm dillerde erkek ses tonu karakteristiğini korumak için doğal düşük pitch
+      utter.pitch = 0.86;
+      utter.rate = 1.0;
       utter.onstart = () => setIsSpeaking(true);
       utter.onend = () => setIsSpeaking(false);
       utter.onerror = () => setIsSpeaking(false);
@@ -182,6 +444,13 @@ export default function PasajdanalStorePage() {
   };
 
   useEffect(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => {
+        window.speechSynthesis.getVoices();
+      };
+    }
+
     const saved = window.localStorage.getItem(
       "pasajdanal_locale"
     ) as SupportedLocale | null;
@@ -202,9 +471,9 @@ export default function PasajdanalStorePage() {
     const interval = setInterval(() => {
       setRotate3D((prev) => ({
         x: prev.x,
-        y: prev.y >= 180 ? -180 : prev.y + 2,
+        y: prev.y >= 180 ? -180 : prev.y + 2.5,
       }));
-    }, 60);
+    }, 55);
     return () => clearInterval(interval);
   }, [selectedProduct, view3DEnabled, autoSpin3D]);
 
@@ -222,6 +491,14 @@ export default function PasajdanalStorePage() {
           ]
         : prev
     );
+  };
+
+  const handleGoHome = () => {
+    setSelectedCategory("ALL");
+    setSearchQuery("");
+    setSelectedProduct(null);
+    setIsCartOpen(false);
+    pageTopRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
   async function loadCatalogAndReviews() {
@@ -305,9 +582,11 @@ export default function PasajdanalStorePage() {
       const catOk =
         selectedCategory === "ALL" || p.category === selectedCategory;
       const q = searchQuery.trim().toLowerCase();
+      const displayTitle = translateProductTitle(p.title, locale).toLowerCase();
       const searchOk =
         !q ||
         p.title.toLowerCase().includes(q) ||
+        displayTitle.includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
@@ -318,7 +597,7 @@ export default function PasajdanalStorePage() {
 
   const jsonLdPayload = useMemo(() => {
     const seoList: SeoCatalogProduct[] = filteredProducts.map((p) => ({
-      title: p.title,
+      title: translateProductTitle(p.title, locale),
       sku: p.sku,
       barcode: p.barcode,
       price: p.price,
@@ -361,8 +640,9 @@ export default function PasajdanalStorePage() {
   const handleOpenProductModal = (prod: StoreProductItem) => {
     setSelectedProduct(prod);
     setView3DEnabled(true);
-    setZoom3D(1);
-    setRotate3D({ x: 10, y: -18 });
+    setHologramMode(true);
+    setZoom3D(1.04);
+    setRotate3D({ x: 12, y: -20 });
     setAutoSpin3D(true);
   };
 
@@ -423,7 +703,7 @@ export default function PasajdanalStorePage() {
     if (!SpeechRec) {
       speakKadirText(
         locale === "tr"
-          ? "Tarayıcınız sesle dikteyi desteklemiyor; yanıtları sesli okumaya devam ediyorum."
+          ? "Tarayıcınız sesle dikteyi desteklemiyor; yanıtları erkek ses tonuyla okumaya devam ediyorum."
           : "Voice recognition is not supported in this browser; text-to-speech remains active.",
         locale,
         true
@@ -504,7 +784,7 @@ export default function PasajdanalStorePage() {
           imageAttached: Boolean(imgToSend),
           messages: nextHistory.slice(-8),
           catalogSample: products.slice(0, 20).map((p) => ({
-            title: p.title,
+            title: translateProductTitle(p.title, detectedLang),
             price: formatLocalizedPrice(p.price, detectedLang),
             category: translateCategoryLabel(p.category, detectedLang),
             stock: p.stock,
@@ -515,7 +795,8 @@ export default function PasajdanalStorePage() {
       if (res.ok) {
         const data = await res.json();
         const responseLang: SupportedLocale =
-          data?.detectedLocale && LOCALE_CONFIGS[data.detectedLocale as SupportedLocale]
+          data?.detectedLocale &&
+          LOCALE_CONFIGS[data.detectedLocale as SupportedLocale]
             ? (data.detectedLocale as SupportedLocale)
             : detectedLang;
         const replyText = String(
@@ -537,16 +818,21 @@ export default function PasajdanalStorePage() {
       // Yerel akıllı yanıta düş
     }
 
-    const matched = products.filter((p) =>
-      p.title.toLowerCase().includes(finalUserText.toLowerCase())
-    );
+    const matched = products.filter((p) => {
+      const translated = translateProductTitle(p.title, detectedLang).toLowerCase();
+      const q = finalUserText.toLowerCase();
+      return p.title.toLowerCase().includes(q) || translated.includes(q);
+    });
     const fallbackReply =
       matched.length > 0
         ? matched
             .slice(0, 3)
             .map(
               (m) =>
-                `• ${m.title} — ${formatLocalizedPrice(m.price, detectedLang)}`
+                `• ${translateProductTitle(m.title, detectedLang)} — ${formatLocalizedPrice(
+                  m.price,
+                  detectedLang
+                )}`
             )
             .join("\n")
         : UI_TRANSLATIONS[detectedLang].liveSupportReply;
@@ -602,7 +888,9 @@ export default function PasajdanalStorePage() {
         {
           id: `tkt-${Date.now()}`,
           role: "assistant",
-          content: error ? `${confirmationText} (Not: ${error.message})` : confirmationText,
+          content: error
+            ? `${confirmationText} (Not: ${error.message})`
+            : confirmationText,
         },
       ]);
       speakKadirText(confirmationText, locale);
@@ -627,6 +915,13 @@ export default function PasajdanalStorePage() {
     [cart]
   );
 
+  const homeButtonLabel: Record<SupportedLocale, string> = {
+    tr: "Ana Sayfa",
+    en: "Home",
+    de: "Startseite",
+    ar: "الرئيسية",
+  };
+
   const heroTitleByLocale: Record<SupportedLocale, string> = {
     tr: "Seçkin Ürünler, Aracısız Doğrudan PASAJDANAL Güvencesiyle.",
     en: "Curated Products, Directly by PASAJDANAL.",
@@ -635,10 +930,10 @@ export default function PasajdanalStorePage() {
   };
 
   const heroSubByLocale: Record<SupportedLocale, string> = {
-    tr: "Ürünleri yapay zeka destekli 3D vitrinimizde inceleyin, ihtiyacınıza en uygun ürünü kolayca bulun veya düzenli gönderim avantajlarından yararlanın (PASAJDANAL LLC USA).",
-    en: "Explore products in our AI-powered 3D storefront, find what fits best, and shop with PASAJDANAL LLC (USA) assurance.",
-    de: "Entdecken Sie Produkte in unserem KI-gestützten 3D-Shop mit der Sicherheit von PASAJDANAL LLC (USA).",
-    ar: "استكشف المنتجات في متجرنا ثلاثي الأبعاد المدعوم بالذكاء الاصطناعي بإدارة PASAJDANAL LLC (USA).",
+    tr: "Ürünleri yapay zeka destekli 3D hologram vitrinimizde inceleyin, ihtiyacınıza en uygun ürünü kolayca bulun veya düzenli gönderim avantajlarından yararlanın (PASAJDANAL LLC USA).",
+    en: "Explore products in our AI-powered 3D hologram storefront, find what fits best, and shop with PASAJDANAL LLC (USA) assurance.",
+    de: "Entdecken Sie Produkte in unserem KI-gestützten 3D-Hologramm-Shop mit der Sicherheit von PASAJDANAL LLC (USA).",
+    ar: "استكشف المنتجات في متجرنا الهولوغرافي ثلاثي الأبعاد المدعوم بالذكاء الاصطناعي بإدارة PASAJDANAL LLC (USA).",
   };
 
   const cartButtonLabel: Record<SupportedLocale, string> = {
@@ -656,6 +951,7 @@ export default function PasajdanalStorePage() {
       photoFind: string;
       kadirSub: string;
       view3dLabel: string;
+      holoLabel: string;
       drag3dHint: string;
       ticketBtn: string;
       speakNowBtn: string;
@@ -667,6 +963,7 @@ export default function PasajdanalStorePage() {
       photoFind: "Fotoğrafla Bul",
       kadirSub: "Yapay Zeka Ajanı • Sesli & Görüntülü",
       view3dLabel: "3D Görünüm",
+      holoLabel: "Hologram",
       drag3dHint: "Sürükleyerek 360° döndürün",
       ticketBtn: "Geri Dönüş Talebi Oluştur",
       speakNowBtn: "Sesli Oku",
@@ -677,6 +974,7 @@ export default function PasajdanalStorePage() {
       photoFind: "Find by Photo",
       kadirSub: "AI Agent • Voice & Video",
       view3dLabel: "3D View",
+      holoLabel: "Hologram",
       drag3dHint: "Drag to rotate 360°",
       ticketBtn: "Create Callback Request",
       speakNowBtn: "Speak Aloud",
@@ -687,6 +985,7 @@ export default function PasajdanalStorePage() {
       photoFind: "Per Foto finden",
       kadirSub: "KI-Agent • Sprache & Video",
       view3dLabel: "3D-Ansicht",
+      holoLabel: "Hologramm",
       drag3dHint: "Ziehen zum 360°-Drehen",
       ticketBtn: "Rückrufanfrage erstellen",
       speakNowBtn: "Vorlesen",
@@ -696,7 +995,8 @@ export default function PasajdanalStorePage() {
       askKadir: "اسأل قادر بالذكاء الاصطناعي",
       photoFind: "ابحث بالصورة",
       kadirSub: "مساعد ذكي • صوت وفيديو",
-      view3dLabel: "عرض ثلاثي الأبعاد 3D",
+      view3dLabel: "عرض 3D",
+      holoLabel: "هولوغرام",
       drag3dHint: "اسحب للدوران 360°",
       ticketBtn: "إنشاء طلب متابعة",
       speakNowBtn: "قراءة صوتية",
@@ -727,6 +1027,7 @@ export default function PasajdanalStorePage() {
 
   return (
     <div
+      ref={pageTopRef}
       dir={localeConfig.dir}
       className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900"
     >
@@ -772,21 +1073,32 @@ export default function PasajdanalStorePage() {
         </div>
       </div>
 
-      {/* Marka Başlığı, Arama & Sepetim */}
+      {/* Marka Başlığı, Ana Sayfa Butonu, Arama & Sepetim */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#0057FF] text-white flex items-center justify-center font-black text-lg shadow-xs">
-              P
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#0057FF] text-white flex items-center justify-center font-black text-lg shadow-xs">
+                P
+              </div>
+              <div>
+                <span className="block text-lg font-black tracking-tight text-slate-950 leading-none">
+                  PASAJDANAL
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  {COMPANY_DISPLAY_NAME} • {localeConfig.currency}
+                </span>
+              </div>
             </div>
-            <div>
-              <span className="block text-lg font-black tracking-tight text-slate-950 leading-none">
-                PASAJDANAL
-              </span>
-              <span className="text-[11px] font-semibold text-slate-500">
-                {COMPANY_DISPLAY_NAME} • {localeConfig.currency}
-              </span>
-            </div>
+
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-[#0057FF] font-bold text-xs px-3 py-2 rounded-xl border border-slate-200/80 transition"
+            >
+              <Home className="w-3.5 h-3.5" />
+              <span>{homeButtonLabel[locale]}</span>
+            </button>
           </div>
 
           <div className="relative flex-1 max-w-2xl">
@@ -922,6 +1234,7 @@ export default function PasajdanalStorePage() {
             {filteredProducts.map((prod) => {
               const rStat = reviewStatsBySku[prod.sku];
               const localizedCat = translateCategoryLabel(prod.category, locale);
+              const localizedTitle = translateProductTitle(prod.title, locale);
               return (
                 <article
                   key={prod.sku}
@@ -932,14 +1245,14 @@ export default function PasajdanalStorePage() {
                     className="cursor-pointer space-y-2.5"
                   >
                     <div className="aspect-square rounded-xl bg-slate-50 border border-slate-100 p-3 flex items-center justify-center overflow-hidden relative">
-                      <span className="absolute top-2 left-2 inline-flex items-center gap-1 bg-slate-900/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
-                        <Box className="w-3 h-3 text-sky-300" />
+                      <span className="absolute top-2 left-2 inline-flex items-center gap-1 bg-slate-900/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
+                        <Box className="w-3 h-3 text-cyan-300" />
                         3D
                       </span>
                       {prod.image_url ? (
                         <img
                           src={prod.image_url}
-                          alt={`${prod.title} - PASAJDANAL (${
+                          alt={`${localizedTitle} - PASAJDANAL (${
                             prod.barcode || prod.sku
                           })`}
                           className="w-full h-full object-contain"
@@ -968,7 +1281,7 @@ export default function PasajdanalStorePage() {
                     </div>
 
                     <h2 className="text-xs sm:text-sm font-bold text-slate-900 line-clamp-2">
-                      {prod.title}
+                      {localizedTitle}
                     </h2>
                   </div>
 
@@ -1005,7 +1318,7 @@ export default function PasajdanalStorePage() {
         </div>
       </footer>
 
-      {/* Sağ Alt: Kadir Yapay Zeka Ajanı + Sesli Konuşma + Görsel Ekle + Destek Talebi */}
+      {/* Sağ Alt: Kadir Yapay Zeka Ajanı + Tüm Dillerde Erkek Ses + Görsel Ekle + Destek Talebi */}
       <div className="fixed bottom-5 right-5 z-40">
         {isKadirOpen ? (
           <div
@@ -1108,7 +1421,7 @@ export default function PasajdanalStorePage() {
               </div>
             )}
 
-            {/* Hızlı Ajan Araç Barı (Sesli Oku + Geri Dönüş Talebi) */}
+            {/* Hızlı Ajan Araç Barı */}
             <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 text-[11px]">
               <button
                 type="button"
@@ -1309,11 +1622,11 @@ export default function PasajdanalStorePage() {
         )}
       </div>
 
-      {/* Ürün Detay + 3D Sahnesi + Doğrulanmış Müşteri Yorumları Modalı */}
+      {/* Ürün Detay + Hologram 3D Sahnesi + Doğrulanmış Müşteri Yorumları Modalı */}
       {selectedProduct && (
         <div
           onClick={() => setSelectedProduct(null)}
-          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1325,7 +1638,7 @@ export default function PasajdanalStorePage() {
                   {translateCategoryLabel(selectedProduct.category, locale)}
                 </span>
                 <h3 className="text-base sm:text-lg font-black text-slate-950 mt-0.5">
-                  {selectedProduct.title}
+                  {translateProductTitle(selectedProduct.title, locale)}
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   {COMPANY_DISPLAY_NAME} • SKU: {selectedProduct.sku}
@@ -1340,10 +1653,10 @@ export default function PasajdanalStorePage() {
               </button>
             </div>
 
-            {/* 3D Görünüm Anahtarı & Kontrolleri */}
+            {/* Hologram & 3D Görünüm Kontrolleri */}
             <div className="mt-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setView3DEnabled((v) => !v)}
@@ -1356,6 +1669,20 @@ export default function PasajdanalStorePage() {
                     <Box className="w-3.5 h-3.5" />
                     <span>{qLabels.view3dLabel}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setHologramMode((h) => !h)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${
+                      hologramMode
+                        ? "bg-cyan-500/15 text-cyan-700 border border-cyan-400/50"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{qLabels.holoLabel}</span>
+                  </button>
+
                   <span className="text-[11px] text-slate-500">
                     {view3DEnabled ? qLabels.drag3dHint : ""}
                   </span>
@@ -1430,11 +1757,32 @@ export default function PasajdanalStorePage() {
                 onMouseLeave={() => {
                   drag3DRef.current.active = false;
                 }}
-                className="h-60 rounded-2xl bg-gradient-to-b from-slate-100 to-slate-200/70 border border-slate-200 flex items-center justify-center overflow-hidden select-none cursor-grab active:cursor-grabbing"
-                style={{ perspective: "900px" }}
+                className={`relative h-64 rounded-2xl flex items-center justify-center overflow-hidden select-none cursor-grab active:cursor-grabbing border ${
+                  hologramMode
+                    ? "bg-gradient-to-b from-slate-950 via-[#061A3A] to-cyan-950/90 border-cyan-400/40 shadow-[inset_0_0_45px_rgba(34,211,238,0.22)]"
+                    : "bg-gradient-to-b from-slate-100 to-slate-200/70 border-slate-200"
+                }`}
+                style={{ perspective: "950px" }}
               >
+                {hologramMode && (
+                  <>
+                    <div
+                      className="pointer-events-none absolute inset-0 opacity-30"
+                      style={{
+                        backgroundImage:
+                          "repeating-linear-gradient(to bottom, rgba(34,211,238,0.22) 0px, rgba(34,211,238,0.22) 1px, transparent 1px, transparent 5px)",
+                      }}
+                    />
+                    <div className="pointer-events-none absolute bottom-3 w-52 h-10 rounded-full border border-cyan-300/60 bg-cyan-400/15 blur-[1px] shadow-[0_0_28px_rgba(34,211,238,0.65)]" />
+                  </>
+                )}
+
                 <div
-                  className="w-44 h-44 rounded-2xl bg-white shadow-xl border border-slate-200/90 p-3 flex items-center justify-center transition-transform duration-75"
+                  className={`relative z-10 w-44 h-44 rounded-2xl p-3 flex items-center justify-center transition-transform duration-75 ${
+                    hologramMode
+                      ? "bg-cyan-400/15 backdrop-blur-xs border border-cyan-300/60 shadow-[0_0_32px_rgba(34,211,238,0.45)]"
+                      : "bg-white shadow-xl border border-slate-200/90"
+                  }`}
                   style={
                     view3DEnabled
                       ? {
@@ -1447,12 +1795,20 @@ export default function PasajdanalStorePage() {
                   {selectedProduct.image_url ? (
                     <img
                       src={selectedProduct.image_url}
-                      alt={selectedProduct.title}
-                      className="w-full h-full object-contain pointer-events-none"
+                      alt={translateProductTitle(selectedProduct.title, locale)}
+                      className={`w-full h-full object-contain pointer-events-none ${
+                        hologramMode
+                          ? "drop-shadow-[0_0_14px_rgba(103,232,249,0.85)]"
+                          : ""
+                      }`}
                     />
                   ) : (
-                    <span className="text-xs font-black text-slate-400">
-                      PASAJDANAL 3D
+                    <span
+                      className={`text-xs font-black ${
+                        hologramMode ? "text-cyan-200" : "text-slate-400"
+                      }`}
+                    >
+                      PASAJDANAL 3D HOLO
                     </span>
                   )}
                 </div>
@@ -1524,7 +1880,7 @@ export default function PasajdanalStorePage() {
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-slate-900 truncate">
-                          {item.product.title}
+                          {translateProductTitle(item.product.title, locale)}
                         </p>
                         <p className="text-[11px] font-semibold text-[#0057FF]">
                           {formatLocalizedPrice(
