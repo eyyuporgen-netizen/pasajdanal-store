@@ -71,49 +71,19 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "ar", label: "العربية" },
 ];
 
-function wrapCanvasText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let current = "";
-
-  for (const w of words) {
-    const test = current ? `${current} ${w}` : w;
-    if (ctx.measureText(test).width <= maxWidth) {
-      current = test;
-    } else {
-      if (current) lines.push(current);
-      current = w;
-    }
-  }
-  if (current) lines.push(current);
-  return lines;
-}
-
 function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   if (typeof MediaRecorder === "undefined") {
     return { mimeType: "", ext: "mp4" };
   }
-  const mp4Candidates = [
+  const candidates = [
     "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
     "video/mp4;codecs=avc1,mp4a.40.2",
-    "video/mp4;codecs=h264",
     "video/mp4",
-  ];
-  for (const type of mp4Candidates) {
-    if (MediaRecorder.isTypeSupported(type)) {
-      return { mimeType: type, ext: "mp4" };
-    }
-  }
-  const webmCandidates = [
     "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
     "video/webm",
   ];
-  for (const type of webmCandidates) {
+  for (const type of candidates) {
     if (MediaRecorder.isTypeSupported(type)) {
       return { mimeType: type, ext: "mp4" };
     }
@@ -121,20 +91,34 @@ function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   return { mimeType: "", ext: "mp4" };
 }
 
-function drawAnimated3DStage(params: {
+function speakSceneDialogue(text: string, lang: StudioLang, speaker: "Çınar" | "Pıtırcık") {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const langMap: Record<StudioLang, string> = {
+      tr: "tr-TR",
+      en: "en-US",
+      de: "de-DE",
+      ar: "ar-SA",
+    };
+    utter.lang = langMap[lang] || "tr-TR";
+    utter.pitch = speaker === "Çınar" ? 1.25 : 1.45;
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ses sentezi desteklenmiyorsa sessiz geç
+  }
+}
+
+function drawCartoonWorldScene(params: {
   ctx: CanvasRenderingContext2D;
   sc: StudioSceneItem;
   sceneIndex: number;
   totalScenes: number;
   elapsedSec: number;
   sceneElapsedSec: number;
-  sceneDurationSec: number;
-  titleTr: string;
   theme: StudioTheme;
-  previewLang: StudioLang;
-  episodeCode: string;
-  dialogue: string;
-  concept: string;
   customImage?: HTMLImageElement;
 }) {
   const {
@@ -144,280 +128,340 @@ function drawAnimated3DStage(params: {
     totalScenes,
     elapsedSec,
     sceneElapsedSec,
-    sceneDurationSec,
-    titleTr,
     theme,
-    previewLang,
-    episodeCode,
-    dialogue,
-    concept,
     customImage,
   } = params;
 
-  const progressInScene = Math.max(
-    0,
-    Math.min(1, sceneElapsedSec / Math.max(0.1, sceneDurationSec))
-  );
-  const overallProgress = Math.max(
-    0,
-    Math.min(1, (sceneIndex + progressInScene) / Math.max(1, totalScenes))
-  );
+  const w = 1280;
+  const h = 720;
+  const panX = Math.sin(elapsedSec * 0.9 + sceneIndex) * 24;
 
-  // Kamera pan/zoom hareketi
-  const zoomOffset = Math.sin(elapsedSec * 1.4) * 14;
-
-  // Tema bazlı arka plan
-  const grad = ctx.createLinearGradient(0, 0, 1280, 720);
+  // 1. Gökyüzü ve Atmosfer (Çizgi Film Gradyanı)
+  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.72);
   if (theme === "Doğa & Hayvanlar") {
-    grad.addColorStop(0, "#07212b");
-    grad.addColorStop(0.55, "#0f3d3e");
-    grad.addColorStop(1, "#132a13");
+    sky.addColorStop(0, "#38bdf8");
+    sky.addColorStop(0.6, "#bae6fd");
+    sky.addColorStop(1, "#fef9c3");
   } else if (theme === "Bilim & Uzay") {
-    grad.addColorStop(0, "#060b19");
-    grad.addColorStop(0.55, "#172554");
-    grad.addColorStop(1, "#0f172a");
+    sky.addColorStop(0, "#090d16");
+    sky.addColorStop(0.55, "#1e1b4b");
+    sky.addColorStop(1, "#312e81");
   } else {
-    grad.addColorStop(0, "#1c1917");
-    grad.addColorStop(0.55, "#292524");
-    grad.addColorStop(1, "#422006");
+    sky.addColorStop(0, "#f59e0b");
+    sky.addColorStop(0.6, "#fde68a");
+    sky.addColorStop(1, "#fef3c7");
   }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 1280, 720);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
 
-  // Hareketli arka plan parçacıkları / ışık halkaları
-  for (let p = 0; p < 12; p++) {
-    const px = ((p * 137 + elapsedSec * (22 + (p % 4) * 8)) % 1220) + 30;
-    const py =
-      150 +
-      ((p * 73) % 340) +
-      Math.sin(elapsedSec * 2.5 + p) * (10 + (p % 3) * 6);
-    const radius = 3 + (p % 4) * 2;
-    ctx.beginPath();
-    ctx.arc(px, py, radius, 0, Math.PI * 2);
-    ctx.fillStyle =
-      p % 2 === 0 ? "rgba(251, 191, 36, 0.35)" : "rgba(56, 189, 248, 0.3)";
-    ctx.fill();
-  }
-
-  // Üst bilgi şeridi
-  ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-  ctx.fillRect(48, 32, 1184, 88);
-
-  ctx.fillStyle = "#fbbf24";
-  ctx.font = "bold 22px sans-serif";
-  ctx.fillText(
-    `${titleTr}  •  Sahne #${sc.scene_number}/${totalScenes} (${sc.act_name})`,
-    72,
-    68
-  );
-
-  ctx.fillStyle = "#38bdf8";
-  ctx.font = "bold 18px sans-serif";
-  ctx.fillText(
-    `Konuşan: ${sc.speaker}  •  Sahne Süresi: ${sc.duration_sec} sn  •  Dil: ${previewLang.toUpperCase()}`,
-    72,
-    100
-  );
-
-  // Sağ 3D Sahne & Karakter Animasyon Alanı
-  const stageX = 835;
-  const stageY = 145;
-  const stageW = 395;
-  const stageH = 355;
-
-  ctx.fillStyle = "rgba(15, 23, 42, 0.68)";
-  ctx.fillRect(stageX, stageY, stageW, stageH);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(stageX, stageY, stageW, stageH);
-
-  if (customImage) {
-    const scale = 1 + Math.sin(elapsedSec * 2) * 0.03;
-    const iw = (stageW - 24) * scale;
-    const ih = (stageH - 24) * scale;
-    const ix = stageX + (stageW - iw) / 2 + zoomOffset * 0.3;
-    const iy = stageY + (stageH - ih) / 2;
-    ctx.drawImage(customImage, ix, iy, iw, ih);
-  } else {
-    // Zemin platformu
-    ctx.fillStyle = "rgba(52, 211, 153, 0.18)";
-    ctx.beginPath();
-    ctx.ellipse(
-      stageX + stageW / 2,
-      stageY + stageH - 42,
-      155,
-      24,
-      0,
-      0,
-      Math.PI * 2
-    );
-    ctx.fill();
-
-    // Karakter 1: Çınar (sol-orta, zıplayan ve kol sallayan 3D stil karakter)
-    const cinarActive = sc.speaker === "Çınar";
-    const cinarBounce = Math.abs(Math.sin(elapsedSec * (cinarActive ? 6.5 : 2.5))) *
-      (cinarActive ? 18 : 6);
-    const cinarX = stageX + 118;
-    const cinarY = stageY + 235 - cinarBounce;
-
-    // Gölge
-    ctx.fillStyle = "rgba(0,0,0,0.35)";
-    ctx.beginPath();
-    ctx.ellipse(cinarX, stageY + stageH - 45, 34, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Gövde (mavi kaşif yeleği)
-    ctx.fillStyle = "#2563eb";
-    ctx.beginPath();
-    ctx.roundRect(cinarX - 28, cinarY + 18, 56, 56, 14);
-    ctx.fill();
-
-    // Hareketli kollar
-    const armWave = Math.sin(elapsedSec * (cinarActive ? 10 : 3)) * 12;
-    ctx.strokeStyle = "#fdba74";
-    ctx.lineWidth = 10;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(cinarX - 28, cinarY + 28);
-    ctx.lineTo(cinarX - 52, cinarY + 14 + armWave);
-    ctx.moveTo(cinarX + 28, cinarY + 28);
-    ctx.lineTo(cinarX + 52, cinarY + 14 - armWave);
-    ctx.stroke();
-
-    // Kafa ve kıvırcık saç
-    ctx.fillStyle = "#78350f";
-    ctx.beginPath();
-    ctx.arc(cinarX, cinarY - 12, 34, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#fed7aa";
-    ctx.beginPath();
-    ctx.arc(cinarX, cinarY - 6, 28, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Gözler (göz kırpma + konuşurken canlılık)
-    const blink = Math.sin(elapsedSec * 1.7) > 0.96;
-    ctx.fillStyle = "#0f172a";
-    if (blink) {
-      ctx.fillRect(cinarX - 14, cinarY - 10, 8, 2);
-      ctx.fillRect(cinarX + 6, cinarY - 10, 8, 2);
-    } else {
+  // Güneş / Gezegen / Atölye Işığı
+  if (theme === "Bilim & Uzay") {
+    for (let s = 0; s < 36; s++) {
+      const sx = ((s * 97 + elapsedSec * 12) % (w - 40)) + 20;
+      const sy = ((s * 53) % 420) + 20;
+      const twinkle = 0.4 + 0.6 * Math.abs(Math.sin(elapsedSec * 3 + s));
+      ctx.fillStyle = `rgba(255,255,255,${twinkle.toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(cinarX - 10, cinarY - 10, 5, 0, Math.PI * 2);
-      ctx.arc(cinarX + 10, cinarY - 10, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(cinarX - 12, cinarY - 12, 2, 0, Math.PI * 2);
-      ctx.arc(cinarX + 8, cinarY - 12, 2, 0, Math.PI * 2);
+      ctx.arc(sx, sy, (s % 3) + 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Ağız animasyonu
-    const mouthOpen = cinarActive
-      ? 3 + Math.abs(Math.sin(elapsedSec * 12)) * 7
-      : 2;
-    ctx.fillStyle = "#be123c";
+    const planetX = 1020 + panX * 0.5;
+    const planetY = 175 + Math.sin(elapsedSec * 1.5) * 10;
+    ctx.fillStyle = "#fb923c";
     ctx.beginPath();
-    ctx.ellipse(cinarX, cinarY + 6, 8, mouthOpen, 0, 0, Math.PI * 2);
+    ctx.arc(planetX, planetY, 72, 0, Math.PI * 2);
     ctx.fill();
 
-    // Karakter 2: Pıtırcık (sağ-orta, süzülen 3D mini keşif robotu)
-    const pitircikActive = sc.speaker === "Pıtırcık";
-    const pitircikHover =
-      Math.sin(elapsedSec * (pitircikActive ? 7 : 3.5)) *
-      (pitircikActive ? 16 : 8);
-    const pitX = stageX + 275;
-    const pitY = stageY + 215 + pitircikHover;
-
-    // Anten ve ışık ucu
-    const antSway = Math.cos(elapsedSec * 6) * 8;
-    ctx.strokeStyle = "#94a3b8";
-    ctx.lineWidth = 4;
+    // Satürn halkası
+    ctx.strokeStyle = "rgba(253, 224, 71, 0.75)";
+    ctx.lineWidth = 8;
     ctx.beginPath();
-    ctx.moveTo(pitX, pitY - 34);
-    ctx.lineTo(pitX + antSway, pitY - 58);
+    ctx.ellipse(planetX, planetY, 118, 24, -0.25, 0, Math.PI * 2);
     ctx.stroke();
+  } else {
+    const sunX = 1060 + panX * 0.4;
+    const sunY = 135;
+    const pulse = 1 + Math.sin(elapsedSec * 3) * 0.06;
 
-    ctx.fillStyle = pitircikActive ? "#fbbf24" : "#38bdf8";
+    ctx.fillStyle = "rgba(253, 224, 71, 0.25)";
     ctx.beginPath();
-    ctx.arc(pitX + antSway, pitY - 62, 7, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, 96 * pulse, 0, Math.PI * 2);
     ctx.fill();
 
-    // Yuvarlak gövde
-    ctx.fillStyle = "#f8fafc";
+    ctx.fillStyle = "#facc15";
     ctx.beginPath();
-    ctx.arc(pitX, pitY, 36, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, 62, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#34d399";
-    ctx.lineWidth = 4;
-    ctx.stroke();
-
-    // Pıtırcık ekran gözleri
-    ctx.fillStyle = "#0284c7";
-    ctx.beginPath();
-    ctx.arc(pitX - 12, pitY - 4, 6, 0, Math.PI * 2);
-    ctx.arc(pitX + 12, pitY - 4, 6, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "#10b981";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(pitX, pitY + 8, 10, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.stroke();
-
-    // Karakter isim etiketleri
-    ctx.font = "bold 15px sans-serif";
-    ctx.fillStyle = cinarActive ? "#fbbf24" : "#94a3b8";
-    ctx.fillText("Çınar", cinarX - 18, stageY + stageH - 14);
-
-    ctx.fillStyle = pitircikActive ? "#fbbf24" : "#94a3b8";
-    ctx.fillText("Pıtırcık", pitX - 24, stageY + stageH - 14);
   }
 
-  // Sol panel: Kavram ve animasyonlu diyalog
-  ctx.fillStyle = "#34d399";
-  ctx.font = "bold 22px sans-serif";
-  ctx.fillText(`Ekran Kavramı: ${concept}`, 56, 180);
+  // Kabarık Bulutlar
+  const drawCloud = (cx: number, cy: number, scale: number) => {
+    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 28 * scale, 0, Math.PI * 2);
+    ctx.arc(cx + 24 * scale, cy - 8 * scale, 34 * scale, 0, Math.PI * 2);
+    ctx.arc(cx + 52 * scale, cy, 26 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  };
 
-  ctx.fillStyle = "#f8fafc";
-  ctx.font = "600 29px sans-serif";
-  const wrappedLines = wrapCanvasText(ctx, dialogue, 750);
-  wrappedLines.slice(0, 5).forEach((line, idxLine) => {
-    ctx.fillText(line, 56, 238 + idxLine * 46);
-  });
+  if (theme !== "Bilim & Uzay") {
+    drawCloud(((160 + elapsedSec * 18) % (w + 160)) - 80, 125, 1.1);
+    drawCloud(((620 + elapsedSec * 12) % (w + 160)) - 80, 175, 0.85);
+  }
 
-  // Aktif konuşma / animasyon durumu etiketi
-  ctx.fillStyle = "#e2e8f0";
-  ctx.font = "17px sans-serif";
+  // Uzak Tepeler / Manzara
+  ctx.fillStyle =
+    theme === "Doğa & Hayvanlar"
+      ? "#22c55e"
+      : theme === "Bilim & Uzay"
+      ? "#1e293b"
+      : "#d97706";
+  ctx.beginPath();
+  ctx.moveTo(0, 470);
+  ctx.quadraticCurveTo(340 + panX, 370, 680 + panX, 465);
+  ctx.quadraticCurveTo(1000 + panX, 385, 1280, 465);
+  ctx.lineTo(1280, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Ön Zemin / Çayır
+  ctx.fillStyle =
+    theme === "Doğa & Hayvanlar"
+      ? "#15803d"
+      : theme === "Bilim & Uzay"
+      ? "#0f172a"
+      : "#92400e";
+  ctx.fillRect(0, 485, w, h - 485);
+
+  // Doğa temasında sallanan çiçekler ve uçan minik arı
+  if (theme === "Doğa & Hayvanlar") {
+    const flowerPositions = [150, 310, 890, 1080];
+    flowerPositions.forEach((fx, idx) => {
+      const sway = Math.sin(elapsedSec * 3.5 + idx) * 8;
+      ctx.strokeStyle = "#4ade80";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(fx, 560);
+      ctx.quadraticCurveTo(fx + sway, 520, fx + sway * 1.4, 490);
+      ctx.stroke();
+
+      const petX = fx + sway * 1.4;
+      const petY = 486;
+      ctx.fillStyle = idx % 2 === 0 ? "#f43f5e" : "#fb923c";
+      for (let p = 0; p < 5; p++) {
+        const ang = (p * Math.PI * 2) / 5 + elapsedSec * 0.8;
+        ctx.beginPath();
+        ctx.arc(petX + Math.cos(ang) * 11, petY + Math.sin(ang) * 11, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath();
+      ctx.arc(petX, petY, 7, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Uçan sevimli arı
+    const beeX = 640 + Math.cos(elapsedSec * 2.4) * 260;
+    const beeY = 310 + Math.sin(elapsedSec * 4.2) * 55;
+    ctx.fillStyle = "#facc15";
+    ctx.beginPath();
+    ctx.ellipse(beeX, beeY, 22, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(beeX - 8, beeY - 13, 5, 26);
+    ctx.fillRect(beeX + 3, beeY - 13, 5, 26);
+    const wingLift = Math.sin(elapsedSec * 28) * 8;
+    ctx.fillStyle = "rgba(255,255,255,0.8)";
+    ctx.beginPath();
+    ctx.ellipse(beeX - 2, beeY - 18 + wingLift, 11, 6, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Üretilmiş özel sahne görseli varsa orta sahneye yerleştir
+  if (customImage) {
+    const scale = 1 + Math.sin(elapsedSec * 2) * 0.025;
+    const iw = 240 * scale;
+    const ih = 240 * scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(520, 210, iw, ih, 24);
+    ctx.clip();
+    ctx.drawImage(customImage, 520, 210, iw, ih);
+    ctx.restore();
+  }
+
+  // 2. Karakter Çınar (Sol Taraf - 8 Yaş Çocuk Kaşif)
+  const cinarSpeaking = sc.speaker === "Çınar";
+  const cinarWalk = Math.sin(elapsedSec * (cinarSpeaking ? 7 : 3.5)) * 10;
+  const cinarHop = Math.abs(Math.sin(elapsedSec * (cinarSpeaking ? 6 : 2.5))) * (cinarSpeaking ? 16 : 5);
+  const cx = 360 + panX * 0.6;
+  const cy = 465 - cinarHop;
+
+  // Gölge
+  ctx.fillStyle = "rgba(0,0,0,0.32)";
+  ctx.beginPath();
+  ctx.ellipse(cx, 565, 52, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bacaklar (yürüme animasyonu)
+  ctx.strokeStyle = "#1e3a8a";
+  ctx.lineWidth = 14;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx - 16, cy + 52);
+  ctx.lineTo(cx - 18 + cinarWalk, 556);
+  ctx.moveTo(cx + 16, cy + 52);
+  ctx.lineTo(cx + 18 - cinarWalk, 556);
+  ctx.stroke();
+
+  // Sırt çantası
+  ctx.fillStyle = "#ea580c";
+  ctx.beginPath();
+  ctx.roundRect(cx - 48, cy + 4, 24, 46, 8);
+  ctx.fill();
+
+  // Gövde (kaşif yeleği)
+  ctx.fillStyle = "#2563eb";
+  ctx.beginPath();
+  ctx.roundRect(cx - 34, cy, 68, 58, 16);
+  ctx.fill();
+
+  // Kollar (konuşurken el hareketi)
+  const leftArmY = cy + 16 + Math.sin(elapsedSec * (cinarSpeaking ? 11 : 3)) * 14;
+  const rightArmY = cy + 16 - Math.sin(elapsedSec * (cinarSpeaking ? 11 : 3)) * 14;
+  ctx.strokeStyle = "#fdba74";
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.moveTo(cx - 34, cy + 14);
+  ctx.lineTo(cx - 64, leftArmY);
+  ctx.moveTo(cx + 34, cy + 14);
+  ctx.lineTo(cx + 64, rightArmY);
+  ctx.stroke();
+
+  // Kafa & Kıvırcık Saç
+  ctx.fillStyle = "#78350f";
+  for (let curl = 0; curl < 7; curl++) {
+    const ca = Math.PI + (curl / 6) * Math.PI;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(ca) * 34, cy - 32 + Math.sin(ca) * 24, 14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = "#fed7aa";
+  ctx.beginPath();
+  ctx.arc(cx, cy - 26, 36, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Gözler ve gülümseme
+  const blink = Math.sin(elapsedSec * 1.8) > 0.96;
+  ctx.fillStyle = "#0f172a";
+  if (blink) {
+    ctx.fillRect(cx - 17, cy - 30, 10, 3);
+    ctx.fillRect(cx + 7, cy - 30, 10, 3);
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx - 12, cy - 30, 6, 0, Math.PI * 2);
+    ctx.arc(cx + 12, cy - 30, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(cx - 14, cy - 32, 2.2, 0, Math.PI * 2);
+    ctx.arc(cx + 10, cy - 32, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const mouthH = cinarSpeaking ? 4 + Math.abs(Math.sin(elapsedSec * 14)) * 7 : 3;
+  ctx.fillStyle = "#e11d48";
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 10, 10, mouthH, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3. Karakter Pıtırcık (Sağ Taraf - Sevimli 3D Keşif Dostu)
+  const pitSpeaking = sc.speaker === "Pıtırcık";
+  const pitFloat = Math.sin(elapsedSec * (pitSpeaking ? 7.5 : 4)) * (pitSpeaking ? 18 : 10);
+  const px = 840 + panX * 0.6;
+  const py = 420 + pitFloat;
+
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.beginPath();
+  ctx.ellipse(px, 565, 44, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Anten
+  const antTilt = Math.sin(elapsedSec * 6) * 10;
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(px, py - 46);
+  ctx.quadraticCurveTo(px + antTilt * 0.5, py - 72, px + antTilt, py - 84);
+  ctx.stroke();
+
+  ctx.fillStyle = pitSpeaking ? "#fbbf24" : "#38bdf8";
+  ctx.beginPath();
+  ctx.arc(px + antTilt, py - 88, 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Yuvarlak gövde
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(px, py, 48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#10b981";
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  // Ekran yüzü
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.roundRect(px - 30, py - 24, 60, 44, 14);
+  ctx.fill();
+
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath();
+  ctx.arc(px - 13, py - 4, 7, 0, Math.PI * 2);
+  ctx.arc(px + 13, py - 4, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#34d399";
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  if (pitSpeaking) {
+    ctx.arc(px, py + 9, 11, 0, Math.PI * 2);
+  } else {
+    ctx.arc(px, py + 7, 11, 0.15 * Math.PI, 0.85 * Math.PI);
+  }
+  ctx.stroke();
+
+  // 4. Üstte Sade Bölüm Başlığı ve Altta İnce Altyazı Şeridi (Yazılar sahneyi boğmadan)
+  ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+  ctx.fillRect(0, 0, w, 46);
+  ctx.fillStyle = "#fef08a";
+  ctx.font = "bold 17px sans-serif";
   ctx.fillText(
-    `Kamera: ${sc.camera_note}  •  Sahne İlerlemesi: %${Math.round(
-      progressInScene * 100
-    )}`,
-    56,
-    492
-  );
-
-  // İlerleme çubuğu
-  ctx.fillStyle = "rgba(255,255,255,0.16)";
-  ctx.fillRect(56, 526, 1174, 12);
-  ctx.fillStyle = "#fbbf24";
-  ctx.fillRect(
-    56,
-    526,
-    Math.round(1174 * overallProgress),
-    12
-  );
-
-  ctx.fillStyle = "#cbd5e1";
-  ctx.font = "17px sans-serif";
-  ctx.fillText(
-    `YouTube COPPA: Çocuklara Özel (6–9 Yaş)  •  ${episodeCode}  •  Toplam Süre: ${Math.floor(
+    `${sc.act_name}  •  Sahne ${sc.scene_number}/${totalScenes}  •  ${Math.floor(
       elapsedSec
     )} sn`,
-    56,
-    568
+    24,
+    29
   );
+
+  // Altta ince altyazı bandı
+  const words = sc.dialogue_tr ? sc.dialogue_tr.split(/\s+/) : [];
+  const visibleWordCount = Math.max(
+    1,
+    Math.min(words.length, Math.floor((sceneElapsedSec / Math.max(1, sc.duration_sec)) * words.length * 1.4))
+  );
+  const subtitleText = words.slice(0, visibleWordCount).join(" ") || sc.on_screen_concept_tr;
+
+  ctx.fillStyle = "rgba(2, 6, 23, 0.72)";
+  ctx.fillRect(140, 622, 1000, 68);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(`${sc.speaker}: ${subtitleText.slice(0, 92)}`, w / 2, 663);
+  ctx.textAlign = "left";
 }
 
 export default function AnimationStudioPage() {
@@ -432,6 +476,7 @@ export default function AnimationStudioPage() {
   const [previewLang, setPreviewLang] = useState<StudioLang>("tr");
   const [actFilter, setActFilter] = useState<string>("ALL");
   const [durationMode, setDurationMode] = useState<VideoDurationMode>("FULL_8M");
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
 
   const [generating, setGenerating] = useState(false);
   const [synthesizingAudio, setSynthesizingAudio] = useState(false);
@@ -657,7 +702,7 @@ export default function AnimationStudioPage() {
     stopRecordingRef.current = false;
     setErrorMsg(null);
     setStageBanner(null);
-    setVideoProgressText("Animasyonlu video ve SRT altyazı hazırlanıyor...");
+    setVideoProgressText("Çizgi film sahneleri, sesler ve SRT hazırlanıyor...");
 
     try {
       const manifestRes = await fetch("/api/studio/export-video", {
@@ -707,7 +752,7 @@ export default function AnimationStudioPage() {
               img.src = previewUrl;
             });
           } catch {
-            // Görsel yoksa karakter animasyonuyla devam et
+            // Görsel yoksa çizgi film sahnesiyle devam et
           }
         }
       }
@@ -747,13 +792,22 @@ export default function AnimationStudioPage() {
           previewLang === "tr"
             ? sc.dialogue_tr
             : sc.translations?.[previewLang]?.dialogue || sc.dialogue_tr;
-        const concept =
-          previewLang === "tr"
-            ? sc.on_screen_concept_tr
-            : sc.translations?.[previewLang]?.concept || sc.on_screen_concept_tr;
 
-        // FULL_8M: her sahneyi kendi gerçek duration_sec süresi kadar kaydeder (~480 sn = 8 dk)
-        // FAST_24S: 48 sahneyi 24 saniyede (sahne başı 0.5 sn) özetler
+        // Seslendirme (varsa gerçek ses dosyası, yoksa tarayıcı konuşma sentezi)
+        if (voiceEnabled) {
+          const audioDataUrl = audioByScene[sc.scene_number]?.audio_url;
+          if (audioDataUrl && audioDataUrl.startsWith("data:audio/")) {
+            try {
+              const audioEl = new Audio(audioDataUrl);
+              await audioEl.play();
+            } catch {
+              speakSceneDialogue(dialogue, previewLang, sc.speaker);
+            }
+          } else {
+            speakSceneDialogue(dialogue, previewLang, sc.speaker);
+          }
+        }
+
         const actualSceneSec =
           durationMode === "FULL_8M" ? Number(sc.duration_sec || 10) : 0.5;
 
@@ -766,32 +820,34 @@ export default function AnimationStudioPage() {
             break;
           }
 
-          drawAnimated3DStage({
+          drawCartoonWorldScene({
             ctx,
             sc,
             sceneIndex: i,
             totalScenes: scenes.length,
             elapsedSec: elapsedSec + sceneElapsed,
             sceneElapsedSec: sceneElapsed,
-            sceneDurationSec: actualSceneSec,
-            titleTr,
             theme,
-            previewLang,
-            episodeCode,
-            dialogue,
-            concept,
             customImage: loadedImages[sc.scene_number],
           });
 
           setVideoProgressText(
             `${
-              durationMode === "FULL_8M" ? "8 Dakika Kayıt" : "Hızlı 24sn Kayıt"
+              durationMode === "FULL_8M" ? "8 Dakika Çizgi Film" : "Hızlı 24sn Önizleme"
             }: Sahne ${i + 1}/${scenes.length} (${Math.floor(
               elapsedSec + sceneElapsed
             )} sn)...`
           );
 
           await new Promise((r) => setTimeout(r, 42));
+        }
+      }
+
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
         }
       }
 
@@ -810,12 +866,12 @@ export default function AnimationStudioPage() {
       setExportedVideoExt(ext);
       setExportedVideoUrl(url);
       setStageBanner(
-        `${episodeCode} için ${scenes.length} sahnelik animasyonlu video (${Math.round(
+        `${episodeCode} için ${scenes.length} sahnelik çizgi film (${Math.round(
           elapsedSec
         )} sn) ve SRT altyazısı oluşturuldu.`
       );
     } catch {
-      setErrorMsg("Video oluşturma sırasında bir hata oluştu.");
+      setErrorMsg("Çizgi film oluşturma sırasında bir hata oluştu.");
     } finally {
       setBuildingVideo(false);
       setVideoProgressText(null);
@@ -824,6 +880,13 @@ export default function AnimationStudioPage() {
 
   function handleStopVideoBuild() {
     stopRecordingRef.current = true;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   function handleDownloadSrt() {
@@ -1105,6 +1168,16 @@ export default function AnimationStudioPage() {
                   <option value="FAST_24S">Hızlı Önizleme: 24 sn</option>
                 </select>
 
+                <label className="inline-flex items-center gap-1.5 bg-slate-950 border border-white/15 rounded-xl px-3 py-2.5 text-white font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={voiceEnabled}
+                    onChange={(e) => setVoiceEnabled(e.target.checked)}
+                    className="accent-amber-400"
+                  />
+                  <span>Seslendirme Aktif</span>
+                </label>
+
                 {!buildingVideo ? (
                   <button
                     type="button"
@@ -1112,7 +1185,7 @@ export default function AnimationStudioPage() {
                     className="inline-flex items-center gap-1.5 bg-violet-400 hover:bg-violet-300 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
                   >
                     <Clapperboard className="w-4 h-4" />
-                    <span>Animasyonlu Video Oluştur</span>
+                    <span>Çizgi Filmi Oluştur</span>
                   </button>
                 ) : (
                   <button
@@ -1153,7 +1226,7 @@ export default function AnimationStudioPage() {
               <div className="rounded-2xl bg-slate-900 border border-violet-400/30 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-black text-white">
-                    Oluşturulan Animasyonlu Video ve Altyazı Çıktısı
+                    Oluşturulan Çizgi Film ve Altyazı Çıktısı
                   </h3>
                   <div className="flex flex-wrap items-center gap-2">
                     {exportedVideoUrl && (
