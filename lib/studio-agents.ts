@@ -64,6 +64,19 @@ export interface RenderedSceneVisual {
   render_status: "RENDER_READY" | "ASSET_GENERATED";
 }
 
+export interface YoutubePublishResult {
+  episodeCode: string;
+  draftId: string;
+  publishMode: "YOUTUBE_API_DRAFT" | "STUDIO_DRAFT_PACKAGE";
+  selfDeclaredMadeForKids: true;
+  privacyStatus: "private";
+  targetAgeGroup: "6-9";
+  titleTr: string;
+  descriptionTr: string;
+  chapters: Array<{ timestamp: string; label: string }>;
+  localizedMetadata: Record<StudioLang, { title: string; tags: string[] }>;
+}
+
 export const STUDIO_CHARACTERS: Record<"cinar" | "pitircik", CharacterProfile> = {
   cinar: {
     key: "cinar",
@@ -425,7 +438,6 @@ export async function runVoiceAudioAgent(params: {
   return results;
 }
 
-// 7. AGENT: 3D Pixar Görsel / Video Sahne Üretim Agentı
 export async function runSceneRenderAgent(params: {
   episodeCode: string;
   scenes: Array<{
@@ -443,7 +455,6 @@ export async function runSceneRenderAgent(params: {
     let previewImageUrl: string | null = null;
     let renderStatus: "RENDER_READY" | "ASSET_GENERATED" = "RENDER_READY";
 
-    // İsteğe bağlı: OPENAI_API_KEY tanımlıysa sahne için 3D Pixar önizleme karesi üret
     if (openAiKey) {
       try {
         const imgRes = await fetch(
@@ -496,4 +507,134 @@ export async function runSceneRenderAgent(params: {
   }
 
   return results;
+}
+
+// 8. AGENT: Birleştirme & YouTube COPPA ("Çocuklara Özel") Taslak Yayın Agentı
+export async function runYoutubeCoppaPublishAgent(params: {
+  episodeCode: string;
+  theme: StudioTheme;
+  topic: string;
+  titleTr: string;
+  scenes: Array<{
+    scene_number: number;
+    act_name: ActName;
+    duration_sec: number;
+  }>;
+}): Promise<YoutubePublishResult> {
+  const cleanTopic =
+    params.topic.trim() || "Arılar ve Çiçeklerin Gizli Dostluğu";
+  const draftId = `YT-COPPA-DRAFT-${params.episodeCode || "EP3D"}-${Date.now()
+    .toString()
+    .slice(-5)}`;
+
+  // Bölüm zaman damgalarını hesapla
+  let elapsed = 0;
+  const seenActs = new Set<ActName>();
+  const chapters: Array<{ timestamp: string; label: string }> = [];
+
+  for (const sc of params.scenes) {
+    if (!seenActs.has(sc.act_name)) {
+      seenActs.add(sc.act_name);
+      const mins = String(Math.floor(elapsed / 60)).padStart(2, "0");
+      const secs = String(elapsed % 60).padStart(2, "0");
+      chapters.push({
+        timestamp: `${mins}:${secs}`,
+        label: sc.act_name,
+      });
+    }
+    elapsed += Number(sc.duration_sec || 10);
+  }
+
+  const chapterLines = chapters
+    .map((c) => `${c.timestamp} - ${c.label}`)
+    .join("\n");
+
+  const descriptionTr = [
+    `${params.titleTr}`,
+    `Çınar ve Pıtırcık ile 6–9 yaş çocuklara özel 3D eğitici animasyon macera!`,
+    `Konu: ${cleanTopic} (${params.theme})`,
+    `Bölüm Zaman Damgaları:\n${chapterLines}`,
+    `Bu video COPPA kurallarına uygun olarak "Çocuklara Özel" (Made for Kids) olarak hazırlanmıştır.`,
+  ].join("\n\n");
+
+  const localizedMetadata: Record<
+    StudioLang,
+    { title: string; tags: string[] }
+  > = {
+    tr: {
+      title: `${cleanTopic} | Çınar ve Pıtırcık (${params.theme} - 6-9 Yaş)`,
+      tags: ["çocuk animasyonu", "eğitici çizgi film", "6-9 yaş", params.theme],
+    },
+    en: {
+      title: `${cleanTopic} | Cinar & Pitircik (${params.theme} - Kids 6-9)`,
+      tags: ["kids animation", "educational cartoon", "ages 6-9", params.theme],
+    },
+    de: {
+      title: `${cleanTopic} | Cinar & Pitircik (${params.theme} - 6-9 Jahre)`,
+      tags: [
+        "Kinderanimation",
+        "Lernvideo Kinder",
+        "6-9 Jahre",
+        params.theme,
+      ],
+    },
+    ar: {
+      title: `${cleanTopic} | تشينار وبيتيرجيك (${params.theme} - 6-9 سنوات)`,
+      tags: ["رسوم متحركة للأطفال", "تعليمي للأطفال", "6-9 سنوات", params.theme],
+    },
+  };
+
+  // İsteğe bağlı: YOUTUBE_ACCESS_TOKEN varsa YouTube Data API v3 videos.insert taslak çağrısı yapılır
+  const ytToken = process.env.YOUTUBE_ACCESS_TOKEN;
+  let publishMode: "YOUTUBE_API_DRAFT" | "STUDIO_DRAFT_PACKAGE" =
+    "STUDIO_DRAFT_PACKAGE";
+
+  if (ytToken) {
+    try {
+      const ytRes = await fetch(
+        "https://www.googleapis.com/youtube/v3/videos?part=snippet,status",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${ytToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            snippet: {
+              title: localizedMetadata.tr.title.slice(0, 100),
+              description: descriptionTr.slice(0, 4800),
+              tags: localizedMetadata.tr.tags,
+              categoryId: "27", // Education
+            },
+            status: {
+              privacyStatus: "private",
+              selfDeclaredMadeForKids: true,
+            },
+          }),
+        }
+      );
+
+      if (ytRes.ok) {
+        const ytData = await ytRes.json();
+        if (ytData?.id) {
+          publishMode = "YOUTUBE_API_DRAFT";
+        }
+      }
+    } catch {
+      // Token geçersiz veya ağ kapalıysa güvenli taslak paketine düş
+    }
+  }
+
+  return {
+    episodeCode: params.episodeCode,
+    draftId,
+    publishMode,
+    selfDeclaredMadeForKids: true,
+    privacyStatus: "private",
+    targetAgeGroup: "6-9",
+    titleTr: params.titleTr,
+    descriptionTr,
+    chapters,
+    localizedMetadata,
+  };
 }
