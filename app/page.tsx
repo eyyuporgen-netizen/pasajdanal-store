@@ -216,8 +216,7 @@ export default function PasajdanalStorePage() {
   );
 
   const totalCartTry = useMemo(
-    () =>
-      cart.reduce((acc, item) => acc + item.product.price * item.qty, 0),
+    () => cart.reduce((acc, item) => acc + item.product.price * item.qty, 0),
     [cart]
   );
 
@@ -229,7 +228,7 @@ export default function PasajdanalStorePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPayload) }}
       />
 
-      {/* Üst Kurumsal & Çok Dilli Bar */}
+      {/* Üst Kurumsal & Çok Dilli Bar (Yönetim linki tamamen kaldırıldı) */}
       <div className="bg-slate-950 text-white text-xs border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -346,7 +345,9 @@ export default function PasajdanalStorePage() {
                       {prod.image_url ? (
                         <img
                           src={prod.image_url}
-                          alt={`${prod.title} - PASAJDANAL (${prod.barcode || prod.sku})`}
+                          alt={`${prod.title} - PASAJDANAL (${
+                            prod.barcode || prod.sku
+                          })`}
                           className="w-full h-full object-contain"
                         />
                       ) : (
@@ -394,7 +395,7 @@ export default function PasajdanalStorePage() {
         )}
       </main>
 
-      {/* Alt Kurumsal Bilgi (PASAJDANAL LLC USA) */}
+      {/* Alt Kurumsal Bilgi (Yönetim linki yok — sadece PASAJDANAL LLC USA) */}
       <footer className="bg-slate-950 text-slate-300 text-xs border-t border-white/10 mt-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -541,9 +542,7 @@ export default function PasajdanalStorePage() {
 
             <div className="border-t border-slate-200 pt-4 space-y-2">
               <div className="flex items-center justify-between text-sm font-black">
-                <span>
-                  {locale === "tr" ? "Ara Toplam" : "Subtotal"}
-                </span>
+                <span>{locale === "tr" ? "Ara Toplam" : "Subtotal"}</span>
                 <span>{formatLocalizedPrice(totalCartTry, locale)}</span>
               </div>
               <p className="text-[11px] text-slate-500">{t.companyBadge}</p>
