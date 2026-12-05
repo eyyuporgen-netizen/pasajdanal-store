@@ -52,7 +52,6 @@ interface SceneAudioMeta {
 interface SceneRenderMeta {
   video_url: string;
   preview_image_url: string | null;
-  character_image_url?: string | null;
   render_mode: string;
   render_status: string;
 }
@@ -71,69 +70,6 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "de", label: "Deutsch" },
   { code: "ar", label: "العربية" },
 ];
-
-// 6-9 yaş gerçek çocuk karakter (Çınar) için gerçek fotoğraf havuzu
-const REAL_CHILD_CHARACTER_POOL: string[] = [
-  "https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=600&q=85",
-  "https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?auto=format&fit=crop&w=600&q=85",
-  "https://images.unsplash.com/photo-1519238263530-99bdd11df2ea?auto=format&fit=crop&w=600&q=85",
-  "https://images.unsplash.com/photo-1596464716127-f2a82984de30?auto=format&fit=crop&w=600&q=85",
-];
-
-// Tema bazlı gerçek sahne fotoğraf havuzu
-const REAL_SCENE_PHOTO_POOL: Record<StudioTheme, string[]> = {
-  "Doğa & Hayvanlar": [
-    "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1490750967868-88aa4486c946?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=1280&q=85",
-  ],
-  "Bilim & Uzay": [
-    "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1507413245164-6160d8298b31?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1532094349884-543bc11b234d?auto=format&fit=crop&w=1280&q=85",
-  ],
-  "Tarih & İcatlar": [
-    "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1461360370896-922624d12aa1?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1509228468518-180dd4864904?auto=format&fit=crop&w=1280&q=85",
-  ],
-};
-
-function getRealSceneImageUrl(
-  theme: StudioTheme,
-  sceneIndex: number,
-  backendUrl?: string | null
-): string {
-  if (
-    backendUrl &&
-    (backendUrl.startsWith("http://") ||
-      backendUrl.startsWith("https://") ||
-      backendUrl.startsWith("data:image/"))
-  ) {
-    return backendUrl;
-  }
-  const pool =
-    REAL_SCENE_PHOTO_POOL[theme] || REAL_SCENE_PHOTO_POOL["Doğa & Hayvanlar"];
-  return pool[sceneIndex % pool.length];
-}
-
-function getRealChildCharacterUrl(
-  sceneIndex: number,
-  backendCharUrl?: string | null
-): string {
-  if (
-    backendCharUrl &&
-    (backendCharUrl.startsWith("http://") ||
-      backendCharUrl.startsWith("https://") ||
-      backendCharUrl.startsWith("data:image/"))
-  ) {
-    return backendCharUrl;
-  }
-  return REAL_CHILD_CHARACTER_POOL[sceneIndex % REAL_CHILD_CHARACTER_POOL.length];
-}
 
 function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   if (typeof MediaRecorder === "undefined") {
@@ -155,7 +91,7 @@ function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   return { mimeType: "", ext: "mp4" };
 }
 
-function speakAgeAppropriateDialogue(
+function speakAdventureDialogue(
   text: string,
   lang: StudioLang,
   speaker: "Çınar" | "Pıtırcık"
@@ -185,22 +121,17 @@ function speakAgeAppropriateDialogue(
     );
 
     if (matchingVoices.length > 0) {
-      if (speaker === "Çınar") {
-        utter.voice = matchingVoices[0];
-        utter.pitch = 1.34;
-        utter.rate = 1.06;
-      } else {
-        utter.voice =
-          matchingVoices.length > 1 ? matchingVoices[1] : matchingVoices[0];
-        utter.pitch = 1.48;
-        utter.rate = 1.12;
-      }
-    } else {
-      utter.pitch = speaker === "Çınar" ? 1.34 : 1.48;
-      utter.rate = speaker === "Çınar" ? 1.06 : 1.12;
+      utter.voice =
+        speaker === "Çınar"
+          ? matchingVoices[0]
+          : matchingVoices.length > 1
+          ? matchingVoices[1]
+          : matchingVoices[0];
     }
 
     utter.lang = localeMap[lang] || "tr-TR";
+    utter.pitch = speaker === "Çınar" ? 1.32 : 1.48;
+    utter.rate = speaker === "Çınar" ? 1.06 : 1.12;
     utter.volume = 1.0;
     window.speechSynthesis.speak(utter);
   } catch {
@@ -208,7 +139,7 @@ function speakAgeAppropriateDialogue(
   }
 }
 
-function drawRealChildAndSceneFrame(params: {
+function draw3DAdventureBeeScene(params: {
   ctx: CanvasRenderingContext2D;
   sc: StudioSceneItem;
   sceneIndex: number;
@@ -216,9 +147,9 @@ function drawRealChildAndSceneFrame(params: {
   elapsedSec: number;
   sceneElapsedSec: number;
   sceneDurationSec: number;
+  theme: StudioTheme;
   speakerText: string;
-  realSceneImage?: HTMLImageElement;
-  realChildImage?: HTMLImageElement;
+  customImage?: HTMLImageElement;
 }) {
   const {
     ctx,
@@ -228,9 +159,9 @@ function drawRealChildAndSceneFrame(params: {
     elapsedSec,
     sceneElapsedSec,
     sceneDurationSec,
+    theme,
     speakerText,
-    realSceneImage,
-    realChildImage,
+    customImage,
   } = params;
 
   const w = 1280;
@@ -240,119 +171,301 @@ function drawRealChildAndSceneFrame(params: {
     Math.min(1, sceneElapsedSec / Math.max(0.1, sceneDurationSec))
   );
 
-  ctx.fillStyle = "#090d16";
-  ctx.fillRect(0, 0, w, h);
+  // Macera boyunca sahneye göre hafif kamera kaydırma ve yakınlaşma
+  const camZoom = 1 + Math.sin(progress * Math.PI) * 0.04;
+  const camPanX = Math.sin(elapsedSec * 0.75 + sceneIndex * 0.9) * 28;
 
-  // 1. Gerçek Sahne Arka Plan Fotoğrafı (Ken Burns hareketi)
-  if (realSceneImage && realSceneImage.complete && realSceneImage.naturalWidth > 0) {
-    const zoom = 1.04 + progress * 0.12;
-    const dir = sceneIndex % 2 === 0 ? 1 : -1;
-    const panX = dir * ((progress - 0.5) * 56 + Math.sin(elapsedSec * 0.8) * 10);
-    const panY = Math.cos(elapsedSec * 0.6 + sceneIndex) * 12;
+  ctx.save();
+  ctx.translate(w / 2 + camPanX, h / 2);
+  ctx.scale(camZoom, camZoom);
+  ctx.translate(-w / 2, -h / 2);
 
-    const imgRatio = realSceneImage.naturalWidth / realSceneImage.naturalHeight;
-    const canvasRatio = w / h;
-
-    let baseW = w;
-    let baseH = h;
-    if (imgRatio > canvasRatio) {
-      baseH = h * zoom;
-      baseW = baseH * imgRatio;
-    } else {
-      baseW = w * zoom;
-      baseH = baseW / imgRatio;
-    }
-
-    ctx.drawImage(
-      realSceneImage,
-      (w - baseW) / 2 + panX,
-      (h - baseH) / 2 + panY,
-      baseW,
-      baseH
-    );
+  // 1. Canlı 3D Gökyüzü ve Güneş Işınları
+  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.75);
+  if (theme === "Bilim & Uzay") {
+    sky.addColorStop(0, "#0f172a");
+    sky.addColorStop(0.55, "#312e81");
+    sky.addColorStop(1, "#6366f1");
+  } else if (theme === "Tarih & İcatlar") {
+    sky.addColorStop(0, "#f59e0b");
+    sky.addColorStop(0.6, "#fde68a");
+    sky.addColorStop(1, "#fef9c3");
   } else {
-    const fallbackGrad = ctx.createLinearGradient(0, 0, w, h);
-    fallbackGrad.addColorStop(0, "#0f172a");
-    fallbackGrad.addColorStop(1, "#1e293b");
-    ctx.fillStyle = fallbackGrad;
-    ctx.fillRect(0, 0, w, h);
+    sky.addColorStop(0, "#0ea5e9");
+    sky.addColorStop(0.55, "#7dd3fc");
+    sky.addColorStop(1, "#fef08a");
   }
+  ctx.fillStyle = sky;
+  ctx.fillRect(-80, -80, w + 160, h + 160);
 
-  // Alt kısımda sinematik gradyan
-  const bottomGrad = ctx.createLinearGradient(0, h * 0.55, 0, h);
-  bottomGrad.addColorStop(0, "rgba(2, 6, 23, 0)");
-  bottomGrad.addColorStop(1, "rgba(2, 6, 23, 0.82)");
-  ctx.fillStyle = bottomGrad;
-  ctx.fillRect(0, h * 0.55, w, h * 0.45);
+  // Parlak Güneş ve Huzmeler
+  const sunX = 1040;
+  const sunY = 125;
+  const sunPulse = 1 + Math.sin(elapsedSec * 3) * 0.07;
 
-  // 2. 6-9 Yaş Gerçek Çocuk Karakter (Çınar) — Gerçek Fotoğraf Portresi ile Canlı Hareket
-  if (realChildImage && realChildImage.complete && realChildImage.naturalWidth > 0) {
-    const isCinarSpeaking = sc.speaker === "Çınar";
-    const childBounce = isCinarSpeaking
-      ? Math.sin(elapsedSec * 7) * 8
-      : Math.sin(elapsedSec * 2.5) * 3;
-    const childScale = isCinarSpeaking
-      ? 1.04 + Math.sin(elapsedSec * 6) * 0.02
-      : 1.0;
-
-    const cardW = 240 * childScale;
-    const cardH = 300 * childScale;
-    const cardX = 68;
-    const cardY = 278 + childBounce;
-
-    ctx.save();
-    // Konuşurken hafif vurgu çerçevesi
-    if (isCinarSpeaking) {
-      ctx.shadowColor = "rgba(250, 204, 21, 0.65)";
-      ctx.shadowBlur = 22;
-    }
+  ctx.save();
+  ctx.translate(sunX, sunY);
+  ctx.rotate(elapsedSec * 0.12);
+  ctx.strokeStyle = "rgba(255, 250, 205, 0.28)";
+  ctx.lineWidth = 6;
+  for (let r = 0; r < 12; r++) {
+    const ang = (r * Math.PI * 2) / 12;
     ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, cardH, 24);
-    ctx.clip();
+    ctx.moveTo(Math.cos(ang) * 70, Math.sin(ang) * 70);
+    ctx.lineTo(Math.cos(ang) * 145, Math.sin(ang) * 145);
+    ctx.stroke();
+  }
+  ctx.restore();
 
-    const cRatio = realChildImage.naturalWidth / realChildImage.naturalHeight;
-    const boxRatio = cardW / cardH;
-    let drawCW = cardW;
-    let drawCH = cardH;
-    if (cRatio > boxRatio) {
-      drawCH = cardH;
-      drawCW = drawCH * cRatio;
-    } else {
-      drawCW = cardW;
-      drawCH = drawCW / cRatio;
-    }
+  ctx.fillStyle = "#fde047";
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 58 * sunPulse, 0, Math.PI * 2);
+  ctx.fill();
 
-    ctx.drawImage(
-      realChildImage,
-      cardX + (cardW - drawCW) / 2,
-      cardY + (cardH - drawCH) / 2,
-      drawCW,
-      drawCH
-    );
-    ctx.restore();
-
-    ctx.strokeStyle = isCinarSpeaking ? "#facc15" : "rgba(255,255,255,0.45)";
-    ctx.lineWidth = isCinarSpeaking ? 4 : 2;
+  // Kabarık 3D Bulutlar
+  const drawPuffyCloud = (cx: number, cy: number, s: number) => {
+    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
     ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, cardH, 24);
+    ctx.arc(cx, cy, 28 * s, 0, Math.PI * 2);
+    ctx.arc(cx + 26 * s, cy - 10 * s, 36 * s, 0, Math.PI * 2);
+    ctx.arc(cx + 56 * s, cy - 2 * s, 30 * s, 0, Math.PI * 2);
+    ctx.arc(cx + 28 * s, cy + 12 * s, 26 * s, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  drawPuffyCloud(((180 + elapsedSec * 16) % (w + 180)) - 90, 120, 1.05);
+  drawPuffyCloud(((650 + elapsedSec * 11) % (w + 180)) - 90, 165, 0.85);
+
+  // 2. Arka Tepeler, Şelale ve Gizemli Vadi
+  ctx.fillStyle = "#34d399";
+  ctx.beginPath();
+  ctx.moveTo(-80, 460);
+  ctx.quadraticCurveTo(280, 345, 640, 445);
+  ctx.quadraticCurveTo(980, 355, 1360, 450);
+  ctx.lineTo(1360, 520);
+  ctx.lineTo(-80, 520);
+  ctx.closePath();
+  ctx.fill();
+
+  // Parlayan Şelale (Macera videosundaki şelale detayı)
+  const fallGrad = ctx.createLinearGradient(0, 380, 0, 530);
+  fallGrad.addColorStop(0, "#38bdf8");
+  fallGrad.addColorStop(1, "#bae6fd");
+  ctx.fillStyle = fallGrad;
+  ctx.fillRect(930, 390, 68, 125);
+
+  // Ön Çayır Zemin
+  const groundGrad = ctx.createLinearGradient(0, 480, 0, h + 60);
+  groundGrad.addColorStop(0, "#22c55e");
+  groundGrad.addColorStop(1, "#15803d");
+  ctx.fillStyle = groundGrad;
+  ctx.fillRect(-80, 480, w + 160, h - 420);
+
+  // Çiçekler ve Uçuşan Polen Parçacıkları
+  const flowerCoords = [130, 260, 540, 740, 1080, 1190];
+  flowerCoords.forEach((fx, idx) => {
+    const sway = Math.sin(elapsedSec * 3.2 + idx * 1.1) * 9;
+    ctx.strokeStyle = "#16a34a";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(fx, 565);
+    ctx.quadraticCurveTo(fx + sway, 520, fx + sway * 1.3, 485);
     ctx.stroke();
 
-    // Karakter isim etiketi
-    ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
-    ctx.beginPath();
-    ctx.roundRect(cardX + 12, cardY + cardH - 38, cardW - 24, 28, 8);
-    ctx.fill();
+    const bx = fx + sway * 1.3;
+    const by = 482;
+    const petalColors = ["#fb7185", "#f472b6", "#c084fc", "#fb923c", "#facc15"];
+    ctx.fillStyle = petalColors[idx % petalColors.length];
+    for (let p = 0; p < 6; p++) {
+      const ang = (p * Math.PI * 2) / 6 + elapsedSec * 0.5;
+      ctx.beginPath();
+      ctx.arc(bx + Math.cos(ang) * 12, by + Math.sin(ang) * 12, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = "#fef08a";
-    ctx.font = "bold 14px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("Çınar (6–9 Yaş)", cardX + cardW / 2, cardY + cardH - 19);
-    ctx.textAlign = "left";
+    ctx.beginPath();
+    ctx.arc(bx, by, 8, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Sahneye özel üretilmiş görsel varsa merkez panoda canlı göster
+  if (customImage && customImage.complete && customImage.naturalWidth > 0) {
+    const bob = Math.sin(elapsedSec * 2.2) * 8;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(510, 165 + bob, 260, 185, 22);
+    ctx.clip();
+    ctx.drawImage(customImage, 510, 165 + bob, 260, 185);
+    ctx.restore();
+
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(510, 165 + bob, 260, 185, 22);
+    ctx.stroke();
   }
 
-  // 3. Üst İnce Sahne Bandı
-  ctx.fillStyle = "rgba(2, 6, 23, 0.62)";
+  // 3. Sevimli Uçan Arı (Hikâyenin odak kahramanı: çiçekten çiçeğe polen taşıyor)
+  const beeOrbitX = 640 + Math.cos(elapsedSec * 1.9 + sceneIndex) * 230;
+  const beeOrbitY = 250 + Math.sin(elapsedSec * 3.4) * 48;
+  const beeTilt = Math.cos(elapsedSec * 1.9 + sceneIndex) * 0.18;
+
+  ctx.save();
+  ctx.translate(beeOrbitX, beeOrbitY);
+  ctx.rotate(beeTilt);
+
+  // Kanatlar
+  const wingFlap = Math.sin(elapsedSec * 32) * 10;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+  ctx.beginPath();
+  ctx.ellipse(-4, -22 + wingFlap * 0.4, 15, 8, -0.5, 0, Math.PI * 2);
+  ctx.ellipse(8, -22 - wingFlap * 0.4, 15, 8, 0.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Arı gövdesi
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 28, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(-10, -17, 6, 34);
+  ctx.fillRect(4, -17, 6, 34);
+
+  // Gözler
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.arc(16, -5, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 4. Karakter Çınar (Sol Taraf - 6-9 Yaş Macera Kaşifi)
+  const cinarSpeaking = sc.speaker === "Çınar";
+  const cinarHop =
+    Math.abs(Math.sin(elapsedSec * (cinarSpeaking ? 6.5 : 3.2))) *
+    (cinarSpeaking ? 15 : 6);
+  const cinarStep = Math.sin(elapsedSec * (cinarSpeaking ? 7 : 3.5)) * 10;
+  const cx = 340;
+  const cy = 465 - cinarHop;
+
+  // Gölge
+  ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+  ctx.beginPath();
+  ctx.ellipse(cx, 566, 50, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bacaklar
+  ctx.strokeStyle = "#1d4ed8";
+  ctx.lineWidth = 13;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx - 15, cy + 50);
+  ctx.lineTo(cx - 17 + cinarStep, 558);
+  ctx.moveTo(cx + 15, cy + 50);
+  ctx.lineTo(cx + 17 - cinarStep, 558);
+  ctx.stroke();
+
+  // Gövde
+  ctx.fillStyle = "#ef4444";
+  ctx.beginPath();
+  ctx.roundRect(cx - 32, cy, 64, 56, 16);
+  ctx.fill();
+
+  // Kollar
+  const armWave = Math.sin(elapsedSec * (cinarSpeaking ? 10 : 3)) * 14;
+  ctx.strokeStyle = "#fed7aa";
+  ctx.lineWidth = 11;
+  ctx.beginPath();
+  ctx.moveTo(cx - 32, cy + 14);
+  ctx.lineTo(cx - 60, cy + 16 + armWave);
+  ctx.moveTo(cx + 32, cy + 14);
+  ctx.lineTo(cx + 60, cy + 16 - armWave);
+  ctx.stroke();
+
+  // Kafa ve saç
+  ctx.fillStyle = "#78350f";
+  ctx.beginPath();
+  ctx.arc(cx, cy - 34, 38, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#fed7aa";
+  ctx.beginPath();
+  ctx.arc(cx, cy - 24, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Gözler ve ağız
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.arc(cx - 11, cy - 28, 5.5, 0, Math.PI * 2);
+  ctx.arc(cx + 11, cy - 28, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  const mouthRadius = cinarSpeaking
+    ? 4 + Math.abs(Math.sin(elapsedSec * 14)) * 6
+    : 3;
+  ctx.fillStyle = "#e11d48";
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 9, 9, mouthRadius, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 5. Karakter Pıtırcık (Sağ Taraf - Parlayan Macera Dostu)
+  const pitSpeaking = sc.speaker === "Pıtırcık";
+  const pitFloat =
+    Math.sin(elapsedSec * (pitSpeaking ? 7.5 : 4.2)) * (pitSpeaking ? 16 : 9);
+  const px = 860;
+  const py = 425 + pitFloat;
+
+  ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+  ctx.beginPath();
+  ctx.ellipse(px, 566, 42, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Anten
+  ctx.strokeStyle = "#f8fafc";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(px, py - 44);
+  ctx.lineTo(px + Math.sin(elapsedSec * 6) * 10, py - 82);
+  ctx.stroke();
+
+  ctx.fillStyle = pitSpeaking ? "#facc15" : "#38bdf8";
+  ctx.beginPath();
+  ctx.arc(px + Math.sin(elapsedSec * 6) * 10, py - 86, 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Gövde
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(px, py, 46, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#10b981";
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  // Yüz ekranı
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.roundRect(px - 28, py - 22, 56, 42, 14);
+  ctx.fill();
+
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath();
+  ctx.arc(px - 12, py - 3, 6.5, 0, Math.PI * 2);
+  ctx.arc(px + 12, py - 3, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#34d399";
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(px, py + 8, 10, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // 6. Sade Üst Bilgi ve Alt Altyazı Şeridi
+  ctx.fillStyle = "rgba(15, 23, 42, 0.58)";
   ctx.fillRect(0, 0, w, 46);
-  ctx.fillStyle = "#f8fafc";
+  ctx.fillStyle = "#fde047";
   ctx.font = "bold 17px sans-serif";
   ctx.fillText(
     `${sc.act_name}  •  Sahne ${sc.scene_number}/${totalScenes}  •  ${Math.floor(
@@ -362,7 +475,6 @@ function drawRealChildAndSceneFrame(params: {
     29
   );
 
-  // 4. Altta Senkronize Altyazı Şeridi
   const words = speakerText ? speakerText.split(/\s+/) : [];
   const visibleWords = Math.max(
     1,
@@ -370,7 +482,7 @@ function drawRealChildAndSceneFrame(params: {
   );
   const subText = words.slice(0, visibleWords).join(" ");
 
-  ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
+  ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
   ctx.fillRect(96, 618, 1088, 72);
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 22px sans-serif";
@@ -469,27 +581,12 @@ export default function AnimationStudioPage() {
         return;
       }
 
-      const nextScenes: StudioSceneItem[] = Array.isArray(data.scenes)
-        ? data.scenes
-        : [];
       setEpisodeCode(data.episodeCode);
       setTitleTr(data.project?.title_tr || topic.trim());
       setSynopsisTr(data.project?.synopsis_tr || "");
       setTotalDurationSec(Number(data.totalDurationSec || 480));
-      setScenes(nextScenes);
+      setScenes(Array.isArray(data.scenes) ? data.scenes : []);
       setActFilter("ALL");
-
-      const initialRenders: Record<number, SceneRenderMeta> = {};
-      nextScenes.forEach((sc, idx) => {
-        initialRenders[sc.scene_number] = {
-          video_url: `scene://${data.episodeCode}/real-child-${sc.scene_number}.mp4`,
-          preview_image_url: getRealSceneImageUrl(theme, idx, null),
-          character_image_url: getRealChildCharacterUrl(idx, null),
-          render_mode: "real-child-and-scene",
-          render_status: "ready",
-        };
-      });
-      setRenderByScene(initialRenders);
     } catch {
       setErrorMsg("Stüdyo servisine bağlanırken hata oluştu.");
     } finally {
@@ -558,52 +655,32 @@ export default function AnimationStudioPage() {
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || "3D sahne üretimi başlatılamadı.");
+        return;
+      }
 
       setRenderByScene((prev) => {
         const next = { ...prev };
-        scenes.forEach((sc, idx) => {
-          if (targetSceneNumber !== null && sc.scene_number !== targetSceneNumber) {
-            return;
-          }
-          const apiMatch = Array.isArray(data?.renderedItems)
-            ? data.renderedItems.find(
-                (r: {
-                  scene_number?: number;
-                  preview_image_url?: string;
-                  character_image_url?: string;
-                }) => r.scene_number === sc.scene_number
-              )
-            : null;
-
-          const bump = targetSceneNumber !== null ? 1 : 0;
-          next[sc.scene_number] = {
-            video_url:
-              apiMatch?.video_url ||
-              `scene://${episodeCode}/real-child-${sc.scene_number}.mp4`,
-            preview_image_url: getRealSceneImageUrl(
-              theme,
-              idx + bump,
-              apiMatch?.preview_image_url
-            ),
-            character_image_url: getRealChildCharacterUrl(
-              idx + bump,
-              apiMatch?.character_image_url
-            ),
-            render_mode: "real-child-and-scene",
-            render_status: "ready",
+        for (const item of data.renderedItems || []) {
+          next[item.scene_number] = {
+            video_url: item.video_url,
+            preview_image_url: item.preview_image_url,
+            render_mode: item.render_mode,
+            render_status: item.render_status,
           };
-        });
+        }
         return next;
       });
 
       setStageBanner(
         targetSceneNumber !== null
-          ? `Sahne #${targetSceneNumber} için 6–9 yaş gerçek çocuk ve sahne görüntüsü güncellendi.`
-          : `${scenes.length} sahne için 6–9 yaş gerçek çocuk ve sahne görüntüleri hazırlandı.`
+          ? `Sahne #${targetSceneNumber} için 3D macera sahnesi güncellendi.`
+          : `${data.totalScenesRendered} sahne için 3D macera sahneleri hazırlandı.`
       );
     } catch {
-      setErrorMsg("Sahne görüntüleri hazırlanırken hata oluştu.");
+      setErrorMsg("3D sahne render servisine ulaşılamadı.");
     } finally {
       setRenderingScenes(false);
       setRenderingSceneNo(null);
@@ -653,7 +730,7 @@ export default function AnimationStudioPage() {
     setErrorMsg(null);
     setStageBanner(null);
     setVideoProgressText(
-      "6–9 yaş gerçek çocuk karakter ve sahne görüntüleri yükleniyor..."
+      "8 dakikalık 3D macera animasyonu ve seslendirme hazırlanıyor..."
     );
 
     try {
@@ -688,61 +765,35 @@ export default function AnimationStudioPage() {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      const loadedSceneImages: Record<number, HTMLImageElement> = {};
-      const loadedChildImages: Record<number, HTMLImageElement> = {};
-
-      await Promise.all(
-        scenes.map(async (sc, idx) => {
-          const sceneUrl = getRealSceneImageUrl(
-            theme,
-            idx,
-            renderByScene[sc.scene_number]?.preview_image_url
-          );
-          const childUrl = getRealChildCharacterUrl(
-            idx,
-            renderByScene[sc.scene_number]?.character_image_url
-          );
-
+      const loadedImages: Record<number, HTMLImageElement> = {};
+      for (const sc of scenes) {
+        const previewUrl = renderByScene[sc.scene_number]?.preview_image_url;
+        if (previewUrl) {
           try {
             const img = new Image();
             img.crossOrigin = "anonymous";
             await new Promise<void>((resImg) => {
               img.onload = () => {
-                loadedSceneImages[sc.scene_number] = img;
+                loadedImages[sc.scene_number] = img;
                 resImg();
               };
               img.onerror = () => resImg();
-              img.src = sceneUrl;
+              img.src = previewUrl;
             });
           } catch {
             // ignore
           }
+        }
+      }
 
-          try {
-            const cImg = new Image();
-            cImg.crossOrigin = "anonymous";
-            await new Promise<void>((resChild) => {
-              cImg.onload = () => {
-                loadedChildImages[sc.scene_number] = cImg;
-                resChild();
-              };
-              cImg.onerror = () => resChild();
-              cImg.src = childUrl;
-            });
-          } catch {
-            // ignore
-          }
-        })
-      );
-
-      const videoStream = canvas.captureStream(24);
+      const stream = canvas.captureStream(24);
       const { mimeType, ext } = pickBestVideoMimeType();
       const recorder = mimeType
-        ? new MediaRecorder(videoStream, {
+        ? new MediaRecorder(stream, {
             mimeType,
-            videoBitsPerSecond: 3_500_000,
+            videoBitsPerSecond: 3_000_000,
           })
-        : new MediaRecorder(videoStream, { videoBitsPerSecond: 3_500_000 });
+        : new MediaRecorder(stream, { videoBitsPerSecond: 3_000_000 });
 
       const chunks: BlobPart[] = [];
       recorder.ondataavailable = (ev) => {
@@ -771,9 +822,6 @@ export default function AnimationStudioPage() {
             ? sc.dialogue_tr
             : sc.translations?.[previewLang]?.dialogue || sc.dialogue_tr;
 
-        const actualSceneSec =
-          durationMode === "FULL_8M" ? Number(sc.duration_sec || 10) : 0.5;
-
         if (voiceEnabled) {
           const audioDataUrl = audioByScene[sc.scene_number]?.audio_url;
           if (audioDataUrl && audioDataUrl.startsWith("data:audio/")) {
@@ -781,12 +829,15 @@ export default function AnimationStudioPage() {
               const audioEl = new Audio(audioDataUrl);
               await audioEl.play();
             } catch {
-              speakAgeAppropriateDialogue(dialogue, previewLang, sc.speaker);
+              speakAdventureDialogue(dialogue, previewLang, sc.speaker);
             }
           } else {
-            speakAgeAppropriateDialogue(dialogue, previewLang, sc.speaker);
+            speakAdventureDialogue(dialogue, previewLang, sc.speaker);
           }
         }
+
+        const actualSceneSec =
+          durationMode === "FULL_8M" ? Number(sc.duration_sec || 10) : 0.5;
 
         const startTime = performance.now();
         while (!stopRecordingRef.current) {
@@ -797,7 +848,7 @@ export default function AnimationStudioPage() {
             break;
           }
 
-          drawRealChildAndSceneFrame({
+          draw3DAdventureBeeScene({
             ctx,
             sc,
             sceneIndex: i,
@@ -805,14 +856,16 @@ export default function AnimationStudioPage() {
             elapsedSec: elapsedSec + sceneElapsed,
             sceneElapsedSec: sceneElapsed,
             sceneDurationSec: actualSceneSec,
+            theme,
             speakerText: dialogue,
-            realSceneImage: loadedSceneImages[sc.scene_number],
-            realChildImage: loadedChildImages[sc.scene_number],
+            customImage: loadedImages[sc.scene_number],
           });
 
           setVideoProgressText(
             `${
-              durationMode === "FULL_8M" ? "8 Dakika Video" : "Hızlı 24sn Önizleme"
+              durationMode === "FULL_8M"
+                ? "8 Dakika Macera Animasyonu"
+                : "Hızlı 24sn Önizleme"
             }: Sahne ${i + 1}/${scenes.length} (${Math.floor(
               elapsedSec + sceneElapsed
             )} sn)...`
@@ -845,12 +898,12 @@ export default function AnimationStudioPage() {
       setExportedVideoExt(ext);
       setExportedVideoUrl(url);
       setStageBanner(
-        `${episodeCode} için 6–9 yaş gerçek çocuk karakterli ve gerçek görüntülü video (${Math.round(
+        `${episodeCode} için ${scenes.length} sahnelik 3D macera animasyonu (${Math.round(
           elapsedSec
         )} sn) ve SRT altyazısı oluşturuldu.`
       );
     } catch {
-      setErrorMsg("Video oluşturma sırasında bir hata oluştu.");
+      setErrorMsg("Animasyon oluşturma sırasında bir hata oluştu.");
     } finally {
       setBuildingVideo(false);
       setVideoProgressText(null);
@@ -940,10 +993,10 @@ export default function AnimationStudioPage() {
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-black tracking-tight text-white">
-                Gerçek Görüntülü Video Stüdyosu (6–9 Yaş)
+                3D Çocuk Macera Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                6–9 Yaş Gerçek Çocuk Karakter • Gerçek Sahne Görüntüleri • Önce Türkçe, Sonra Çok Dilli
+                8 AI Agent Hattı • Canlı 3D Macera Tarzı • Önce Türkçe, Sonra Çok Dilli
               </p>
             </div>
           </div>
@@ -959,22 +1012,14 @@ export default function AnimationStudioPage() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6 text-xs">
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {Object.values(STUDIO_CHARACTERS).map((char, idx) => (
+          {Object.values(STUDIO_CHARACTERS).map((char) => (
             <div
               key={char.key}
               className="rounded-2xl bg-slate-900 border border-white/10 p-4 flex items-start gap-3"
             >
-              {char.name === "Çınar" ? (
-                <img
-                  src={getRealChildCharacterUrl(idx, null)}
-                  alt="Çınar 6–9 yaş gerçek çocuk karakter"
-                  className="w-12 h-12 rounded-xl object-cover shrink-0 border border-amber-400/40"
-                />
-              ) : (
-                <div className="w-12 h-12 rounded-xl bg-sky-500/15 text-sky-300 flex items-center justify-center shrink-0">
-                  <Users className="w-5 h-5" />
-                </div>
-              )}
+              <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-300 flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-black text-white">{char.name}</h2>
@@ -1001,11 +1046,11 @@ export default function AnimationStudioPage() {
             <span className="inline-flex items-center gap-1.5 text-amber-300 font-extrabold text-xs">
               <Sparkles className="w-4 h-4" />
               <span>
-                8 Dakikalık (480 sn) Gerçek Görüntülü Bölüm Senaryo & Sahne Hattı
+                8 Dakikalık (480 sn) 3D Macera Bölümü Üret
               </span>
             </span>
             <span className="text-[11px] text-slate-400">
-              Curriculum → Script → 6–9 Yaş Gerçek Karakter & Sahne → Localization
+              Curriculum → Script → 3D Adventure Director → Localization
             </span>
           </div>
 
@@ -1074,7 +1119,7 @@ export default function AnimationStudioPage() {
               <Play className="w-4 h-4" />
               <span>
                 {generating
-                  ? "Senaryo Hazırlanıyor..."
+                  ? "Agentlar Çalışıyor..."
                   : "8 Dakikalık Bölümü Üret"}
               </span>
             </button>
@@ -1125,8 +1170,8 @@ export default function AnimationStudioPage() {
                   <Video className="w-4 h-4" />
                   <span>
                     {renderingScenes && renderingSceneNo === null
-                      ? "Görüntüler Hazırlanıyor..."
-                      : "Gerçek Karakter & Sahne Hazırla"}
+                      ? "3D Sahneler Üretiliyor..."
+                      : "3D Sahne Üretimine Geç"}
                   </span>
                 </button>
 
@@ -1162,7 +1207,7 @@ export default function AnimationStudioPage() {
                     onChange={(e) => setVoiceEnabled(e.target.checked)}
                     className="accent-amber-400"
                   />
-                  <span>6–9 Yaş Seslendirme Aktif</span>
+                  <span>Seslendirme Aktif</span>
                 </label>
 
                 {!buildingVideo ? (
@@ -1172,7 +1217,7 @@ export default function AnimationStudioPage() {
                     className="inline-flex items-center gap-1.5 bg-violet-400 hover:bg-violet-300 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
                   >
                     <Clapperboard className="w-4 h-4" />
-                    <span>Gerçek Görüntülü Video Oluştur</span>
+                    <span>3D Macera Filmini Oluştur</span>
                   </button>
                 ) : (
                   <button
@@ -1213,7 +1258,7 @@ export default function AnimationStudioPage() {
               <div className="rounded-2xl bg-slate-900 border border-violet-400/30 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-black text-white">
-                    Oluşturulan Gerçek Görüntülü Video ve Altyazı Çıktısı
+                    Oluşturulan 3D Macera Filmi ve Altyazı Çıktısı
                   </h3>
                   <div className="flex flex-wrap items-center gap-2">
                     {exportedVideoUrl && (
@@ -1322,7 +1367,7 @@ export default function AnimationStudioPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {visibleScenes.map((sc, idx) => {
+              {visibleScenes.map((sc) => {
                 const localizedText =
                   previewLang === "tr"
                     ? sc.dialogue_tr
@@ -1334,15 +1379,6 @@ export default function AnimationStudioPage() {
                       sc.on_screen_concept_tr;
                 const audioMeta = audioByScene[sc.scene_number];
                 const renderMeta = renderByScene[sc.scene_number];
-                const cardImageUrl = getRealSceneImageUrl(
-                  theme,
-                  idx,
-                  renderMeta?.preview_image_url
-                );
-                const cardChildUrl = getRealChildCharacterUrl(
-                  idx,
-                  renderMeta?.character_image_url
-                );
 
                 return (
                   <div
@@ -1390,29 +1426,30 @@ export default function AnimationStudioPage() {
                       </div>
                     )}
 
-                    <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/25 p-2.5 space-y-2 text-[11px]">
-                      <div className="flex items-center justify-between text-emerald-200 font-bold">
-                        <span>
-                          6–9 Yaş Gerçek Çocuk Karakter & Gerçek Sahne
-                        </span>
+                    {renderMeta && (
+                      <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/25 p-2.5 space-y-1.5 text-[11px]">
+                        <div className="flex items-center justify-between text-emerald-200 font-bold">
+                          <span>
+                            3D Render: {renderMeta.render_status} (
+                            {renderMeta.render_mode})
+                          </span>
+                        </div>
+                        <p className="font-mono text-[10px] text-emerald-300/90 break-all">
+                          {renderMeta.video_url}
+                        </p>
+                        {renderMeta.preview_image_url && (
+                          <img
+                            src={renderMeta.preview_image_url}
+                            alt={`Sahne #${sc.scene_number} 3D önizleme`}
+                            className="w-full h-36 object-cover rounded-lg border border-white/10"
+                          />
+                        )}
                       </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <img
-                          src={cardChildUrl}
-                          alt={`Sahne #${sc.scene_number} 6-9 yaş çocuk karakter`}
-                          className="w-full h-32 object-cover rounded-lg border border-amber-400/30"
-                        />
-                        <img
-                          src={cardImageUrl}
-                          alt={`Sahne #${sc.scene_number} gerçek görüntü`}
-                          className="col-span-2 w-full h-32 object-cover rounded-lg border border-white/10"
-                        />
-                      </div>
-                    </div>
+                    )}
 
                     <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-1 text-[11px] text-slate-400">
                       <p>
-                        <strong className="text-slate-200">Görsel Prompt:</strong>{" "}
+                        <strong className="text-slate-200">3D Prompt:</strong>{" "}
                         {sc.visual_prompt_3d}
                       </p>
                       <p>
@@ -1432,8 +1469,8 @@ export default function AnimationStudioPage() {
                         <span>
                           {renderingScenes &&
                           renderingSceneNo === sc.scene_number
-                            ? "Güncelleniyor..."
-                            : "Karakter & Sahne Görselini Değiştir"}
+                            ? "Üretiliyor..."
+                            : "Bu Sahneyi 3D Üret"}
                         </span>
                       </button>
                     </div>
