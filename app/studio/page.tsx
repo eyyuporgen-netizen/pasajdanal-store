@@ -13,11 +13,13 @@ import {
   CheckCircle2,
   Layers,
   RefreshCw,
+  UploadCloud,
 } from "lucide-react";
 import {
   STUDIO_CHARACTERS,
   StudioLang,
   StudioTheme,
+  YoutubePublishResult,
 } from "@/lib/studio-agents";
 
 interface StudioSceneItem {
@@ -79,6 +81,8 @@ export default function AnimationStudioPage() {
   const [synthesizingAudio, setSynthesizingAudio] = useState(false);
   const [renderingScenes, setRenderingScenes] = useState(false);
   const [renderingSceneNo, setRenderingSceneNo] = useState<number | null>(null);
+  const [publishingYoutube, setPublishingYoutube] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [episodeCode, setEpisodeCode] = useState<string | null>(null);
   const [titleTr, setTitleTr] = useState<string>("");
@@ -91,6 +95,8 @@ export default function AnimationStudioPage() {
   const [renderByScene, setRenderByScene] = useState<
     Record<number, SceneRenderMeta>
   >({});
+  const [publishResult, setPublishResult] =
+    useState<YoutubePublishResult | null>(null);
   const [stageBanner, setStageBanner] = useState<string | null>(null);
 
   const toggleLang = (code: StudioLang) => {
@@ -114,6 +120,7 @@ export default function AnimationStudioPage() {
     setStageBanner(null);
     setAudioByScene({});
     setRenderByScene({});
+    setPublishResult(null);
 
     try {
       const res = await fetch("/api/studio/generate-episode", {
@@ -240,6 +247,42 @@ export default function AnimationStudioPage() {
     }
   }
 
+  async function handlePublishYoutubeDraft() {
+    if (!episodeCode || scenes.length === 0 || publishingYoutube) return;
+    setPublishingYoutube(true);
+    setErrorMsg(null);
+    setStageBanner(null);
+
+    try {
+      const res = await fetch("/api/studio/publish-youtube", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          episode_code: episodeCode,
+          theme,
+          topic: topic.trim(),
+          title_tr: titleTr,
+          scenes,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || "YouTube taslak paketi oluşturulamadı.");
+        return;
+      }
+
+      setPublishResult(data);
+      setStageBanner(
+        `YouTube COPPA ("Çocuklara Özel") taslak paketi hazırlandı: ${data.draftId}`
+      );
+    } catch {
+      setErrorMsg("YouTube yayın servisine ulaşılamadı.");
+    } finally {
+      setPublishingYoutube(false);
+    }
+  }
+
   const visibleScenes = useMemo(() => {
     if (actFilter === "ALL") return scenes;
     return scenes.filter((s) => s.act_name === actFilter);
@@ -264,7 +307,7 @@ export default function AnimationStudioPage() {
                 3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                7 AI Agent Hattı • 3D Pixar Tarzı • Önce Türkçe, Sonra Çok Dilli
+                8 AI Agent Hattı • 3D Pixar Tarzı • Önce Türkçe, Sonra Çok Dilli
               </p>
             </div>
           </div>
@@ -442,6 +485,20 @@ export default function AnimationStudioPage() {
                       : "3D Sahne Üretimine Geç"}
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handlePublishYoutubeDraft}
+                  disabled={publishingYoutube}
+                  className="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
+                >
+                  <UploadCloud className="w-4 h-4" />
+                  <span>
+                    {publishingYoutube
+                      ? "Taslak Hazırlanıyor..."
+                      : "YouTube Taslak Yayın (COPPA)"}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -449,6 +506,31 @@ export default function AnimationStudioPage() {
               <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 px-4 py-3 flex items-center gap-2 font-bold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>{stageBanner}</span>
+              </div>
+            )}
+
+            {publishResult && (
+              <div className="rounded-2xl bg-slate-900 border border-amber-400/30 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-amber-300 font-black">
+                    {publishResult.draftId} • {publishResult.publishMode}
+                  </span>
+                  <span className="text-[11px] font-bold text-emerald-300">
+                    Made For Kids: EVET (COPPA) • Gizlilik:{" "}
+                    {publishResult.privacyStatus}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {publishResult.chapters.map((ch) => (
+                    <span
+                      key={`${ch.timestamp}-${ch.label}`}
+                      className="px-2.5 py-1 rounded-lg bg-slate-950 border border-white/10 text-[11px] text-slate-200"
+                    >
+                      <strong className="text-amber-300">{ch.timestamp}</strong>{" "}
+                      {ch.label}
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
 
