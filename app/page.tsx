@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
 import {
   Search,
@@ -12,6 +12,10 @@ import {
   X,
   Plus,
   Minus,
+  MessageCircle,
+  Send,
+  ArrowRight,
+  CheckCircle2,
 } from "lucide-react";
 import {
   SupportedLocale,
@@ -19,6 +23,7 @@ import {
   UI_TRANSLATIONS,
   COMPANY_DISPLAY_NAME,
   formatLocalizedPrice,
+  translateCategoryLabel,
   buildStoreJsonLd,
   SeoCatalogProduct,
 } from "@/lib/i18n-seo";
@@ -42,6 +47,12 @@ interface StoreProductItem {
   image_url: string;
 }
 
+interface SupportMessage {
+  id: string;
+  sender: "user" | "bot";
+  text: string;
+}
+
 export default function PasajdanalStorePage() {
   const [locale, setLocale] = useState<SupportedLocale>("tr");
   const [products, setProducts] = useState<StoreProductItem[]>([]);
@@ -56,6 +67,13 @@ export default function PasajdanalStorePage() {
   >([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
+  // Canlı Destek Durumu
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const [supportInput, setSupportInput] = useState("");
+  const [supportMessages, setSupportMessages] = useState<SupportMessage[]>([]);
+
+  const catalogSectionRef = useRef<HTMLElement | null>(null);
+
   const localeConfig = LOCALE_CONFIGS[locale] || LOCALE_CONFIGS.tr;
   const t = UI_TRANSLATIONS[locale] || UI_TRANSLATIONS.tr;
 
@@ -63,15 +81,34 @@ export default function PasajdanalStorePage() {
     const savedLocale = window.localStorage.getItem(
       "pasajdanal_locale"
     ) as SupportedLocale | null;
-    if (savedLocale && LOCALE_CONFIGS[savedLocale]) {
-      setLocale(savedLocale);
-    }
+    const initialLocale =
+      savedLocale && LOCALE_CONFIGS[savedLocale] ? savedLocale : "tr";
+    setLocale(initialLocale);
+    setSupportMessages([
+      {
+        id: "welcome",
+        sender: "bot",
+        text: UI_TRANSLATIONS[initialLocale].liveSupportGreeting,
+      },
+    ]);
     loadCatalogAndReviews();
   }, []);
 
   const handleLocaleChange = (nextLocale: SupportedLocale) => {
     setLocale(nextLocale);
     window.localStorage.setItem("pasajdanal_locale", nextLocale);
+    setSupportMessages((prev) => {
+      if (prev.length <= 1) {
+        return [
+          {
+            id: "welcome",
+            sender: "bot",
+            text: UI_TRANSLATIONS[nextLocale].liveSupportGreeting,
+          },
+        ];
+      }
+      return prev;
+    });
   };
 
   async function loadCatalogAndReviews() {
@@ -163,10 +200,11 @@ export default function PasajdanalStorePage() {
         p.title.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q);
+        p.category.toLowerCase().includes(q) ||
+        translateCategoryLabel(p.category, locale).toLowerCase().includes(q);
       return catOk && searchOk;
     });
-  }, [products, selectedCategory, searchQuery]);
+  }, [products, selectedCategory, searchQuery, locale]);
 
   const jsonLdPayload = useMemo(() => {
     const seoList: SeoCatalogProduct[] = filteredProducts.map((p) => ({
@@ -210,6 +248,26 @@ export default function PasajdanalStorePage() {
     );
   };
 
+  const handleSendSupportMessage = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = supportInput.trim();
+    if (!trimmed) return;
+
+    const userMsg: SupportMessage = {
+      id: `u-${Date.now()}`,
+      sender: "user",
+      text: trimmed,
+    };
+    const botMsg: SupportMessage = {
+      id: `b-${Date.now() + 1}`,
+      sender: "bot",
+      text: t.liveSupportReply,
+    };
+
+    setSupportMessages((prev) => [...prev, userMsg, botMsg]);
+    setSupportInput("");
+  };
+
   const totalCartCount = useMemo(
     () => cart.reduce((acc, item) => acc + item.qty, 0),
     [cart]
@@ -227,6 +285,7 @@ export default function PasajdanalStorePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPayload) }}
       />
 
+      {/* Üst Kurumsal & Çok Dilli Bar */}
       <div className="bg-slate-950 text-white text-xs border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -269,6 +328,7 @@ export default function PasajdanalStorePage() {
         </div>
       </div>
 
+      {/* Marka Başlığı & Arama */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -280,7 +340,8 @@ export default function PasajdanalStorePage() {
                 PASAJDANAL
               </h1>
               <p className="text-[11px] font-semibold text-slate-500">
-                {COMPANY_DISPLAY_NAME}
+                {COMPANY_DISPLAY_NAME} • {localeConfig.currency} (
+                {localeConfig.currencySymbol})
               </p>
             </div>
           </div>
@@ -297,9 +358,14 @@ export default function PasajdanalStorePage() {
           </div>
         </div>
 
+        {/* Kategori Filtreleri */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-3 flex items-center gap-2 overflow-x-auto">
           {categories.map((cat) => {
             const active = selectedCategory === cat;
+            const label =
+              cat === "ALL"
+                ? t.allCategories
+                : translateCategoryLabel(cat, locale);
             return (
               <button
                 key={cat}
@@ -311,22 +377,86 @@ export default function PasajdanalStorePage() {
                     : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                 }`}
               >
-                {cat === "ALL" ? t.allCategories : cat}
+                {label}
               </button>
             );
           })}
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7">
+      {/* Ana Sayfa Hero Banner */}
+      <section className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+        <div className="rounded-3xl bg-gradient-to-br from-[#0057FF] via-[#0044CC] to-slate-950 text-white p-6 sm:p-10 shadow-lg">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-200">
+            {t.heroEyebrow}
+          </p>
+          <h2 className="text-2xl sm:text-4xl font-black tracking-tight mt-2 max-w-3xl">
+            {t.heroTitle}
+          </h2>
+          <p className="text-xs sm:text-sm text-blue-100 mt-3 max-w-2xl leading-relaxed">
+            {t.heroSubtitle}
+          </p>
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                catalogSectionRef.current?.scrollIntoView({ behavior: "smooth" })
+              }
+              className="inline-flex items-center gap-2 bg-white text-slate-950 hover:bg-blue-50 font-extrabold text-xs sm:text-sm px-5 py-2.5 rounded-xl transition"
+            >
+              <span>{t.heroPrimaryCta}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSupportOpen(true)}
+              className="inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl border border-white/20 transition"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>{t.heroSecondaryCta}</span>
+            </button>
+          </div>
+
+          <div className="mt-7 pt-5 border-t border-white/15 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-blue-100">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              {t.featureGlobal}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              {t.featureAi}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              {t.featureVerified}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Ürün Vitrini */}
+      <main
+        ref={catalogSectionRef}
+        className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7"
+      >
         {loading ? (
           <div className="text-center py-16 text-sm text-slate-500">
-            {locale === "tr" ? "Katalog yükleniyor..." : "Loading catalog..."}
+            {t.loadingCatalog}
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="text-center py-16 text-sm text-slate-500">
+            {t.noProductsFound}
           </div>
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
             {filteredProducts.map((prod) => {
               const rStat = reviewStatsBySku[prod.sku];
+              const localizedCategory = translateCategoryLabel(
+                prod.category,
+                locale
+              );
               return (
                 <article
                   key={prod.sku}
@@ -354,19 +484,23 @@ export default function PasajdanalStorePage() {
 
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[10px] font-bold bg-blue-50 text-[#0057FF] px-2 py-0.5 rounded-md truncate">
-                        {prod.category}
+                        {localizedCategory}
                       </span>
-                      {rStat && (
+                      {rStat ? (
                         <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-amber-600 shrink-0">
                           <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
                           {rStat.avg} ({rStat.count})
                         </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-emerald-600 shrink-0">
+                          {prod.stock > 0 ? t.inStockLabel : t.outOfStock}
+                        </span>
                       )}
                     </div>
 
-                    <h2 className="text-xs sm:text-sm font-bold text-slate-900 line-clamp-2">
+                    <h3 className="text-xs sm:text-sm font-bold text-slate-900 line-clamp-2">
                       {prod.title}
-                    </h2>
+                    </h3>
                   </div>
 
                   <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
@@ -390,6 +524,7 @@ export default function PasajdanalStorePage() {
         )}
       </main>
 
+      {/* Alt Kurumsal Bilgi */}
       <footer className="bg-slate-950 text-slate-300 text-xs border-t border-white/10 mt-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -402,6 +537,76 @@ export default function PasajdanalStorePage() {
         </div>
       </footer>
 
+      {/* Canlı Destek Butonu & Penceresi */}
+      <div className="fixed bottom-5 right-5 z-40">
+        {isSupportOpen ? (
+          <div
+            dir={localeConfig.dir}
+            className="w-80 sm:w-96 bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden flex flex-col"
+          >
+            <div className="bg-slate-950 text-white px-4 py-3 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-black">{t.liveSupportTitle}</p>
+                <p className="text-[10px] text-sky-300">
+                  {t.liveSupportSubtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSupportOpen(false)}
+                className="p-1 rounded-full hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 space-y-2.5 max-h-72 overflow-y-auto bg-slate-50">
+              {supportMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`rounded-2xl px-3 py-2 text-xs leading-relaxed max-w-[85%] ${
+                    msg.sender === "user"
+                      ? "bg-[#0057FF] text-white ml-auto"
+                      : "bg-white border border-slate-200 text-slate-800"
+                  }`}
+                >
+                  {msg.text}
+                </div>
+              ))}
+            </div>
+
+            <form
+              onSubmit={handleSendSupportMessage}
+              className="p-2.5 bg-white border-t border-slate-200 flex items-center gap-2"
+            >
+              <input
+                value={supportInput}
+                onChange={(e) => setSupportInput(e.target.value)}
+                placeholder={t.liveSupportInputPlaceholder}
+                className="flex-1 bg-slate-100 rounded-xl px-3 py-2 text-xs outline-none focus:bg-white focus:ring-1 focus:ring-[#0057FF]"
+              />
+              <button
+                type="submit"
+                className="bg-[#0057FF] hover:bg-blue-700 text-white p-2 rounded-xl transition"
+                title={t.liveSupportSend}
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setIsSupportOpen(true)}
+            className="inline-flex items-center gap-2 bg-[#0057FF] hover:bg-blue-700 text-white font-bold text-xs sm:text-sm px-4 py-3 rounded-full shadow-xl transition"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>{t.liveSupportButton}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Ürün Detay & Doğrulanmış Müşteri Yorumları Modalı */}
       {selectedProduct && (
         <div
           onClick={() => setSelectedProduct(null)}
@@ -414,7 +619,7 @@ export default function PasajdanalStorePage() {
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[11px] font-bold text-[#0057FF]">
-                  {selectedProduct.category}
+                  {translateCategoryLabel(selectedProduct.category, locale)}
                 </span>
                 <h3 className="text-base font-black text-slate-950 mt-0.5">
                   {selectedProduct.title}
@@ -461,6 +666,7 @@ export default function PasajdanalStorePage() {
         </div>
       )}
 
+      {/* Sepet Çekmecesi */}
       {isCartOpen && (
         <div
           onClick={() => setIsCartOpen(false)}
@@ -473,8 +679,7 @@ export default function PasajdanalStorePage() {
             <div className="space-y-4 overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-black text-slate-950">
-                  {locale === "tr" ? "Sepetiniz" : "Shopping Cart"} (
-                  {totalCartCount})
+                  {t.cartTitle} ({totalCartCount})
                 </h3>
                 <button
                   type="button"
@@ -487,7 +692,7 @@ export default function PasajdanalStorePage() {
 
               {cart.length === 0 ? (
                 <p className="text-xs text-slate-500 py-8 text-center">
-                  {locale === "tr" ? "Sepetiniz boş." : "Your cart is empty."}
+                  {t.cartEmpty}
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100">
@@ -534,7 +739,7 @@ export default function PasajdanalStorePage() {
 
             <div className="border-t border-slate-200 pt-4 space-y-2">
               <div className="flex items-center justify-between text-sm font-black">
-                <span>{locale === "tr" ? "Ara Toplam" : "Subtotal"}</span>
+                <span>{t.subtotalLabel}</span>
                 <span>{formatLocalizedPrice(totalCartTry, locale)}</span>
               </div>
               <p className="text-[11px] text-slate-500">{t.companyBadge}</p>
