@@ -52,6 +52,7 @@ interface SceneAudioMeta {
 interface SceneRenderMeta {
   video_url: string;
   preview_image_url: string | null;
+  character_image_url?: string | null;
   render_mode: string;
   render_status: string;
 }
@@ -71,14 +72,21 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "ar", label: "العربية" },
 ];
 
-// Tema ve sahne aşamasına göre gerçek fotoğraf havuzu (CORS uyumlu gerçek görüntüler)
-const REAL_PHOTO_POOLS: Record<StudioTheme, string[]> = {
+// 6-9 yaş gerçek çocuk karakter (Çınar) için gerçek fotoğraf havuzu
+const REAL_CHILD_CHARACTER_POOL: string[] = [
+  "https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=600&q=85",
+  "https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?auto=format&fit=crop&w=600&q=85",
+  "https://images.unsplash.com/photo-1519238263530-99bdd11df2ea?auto=format&fit=crop&w=600&q=85",
+  "https://images.unsplash.com/photo-1596464716127-f2a82984de30?auto=format&fit=crop&w=600&q=85",
+];
+
+// Tema bazlı gerçek sahne fotoğraf havuzu
+const REAL_SCENE_PHOTO_POOL: Record<StudioTheme, string[]> = {
   "Doğa & Hayvanlar": [
     "https://images.unsplash.com/photo-1558642452-9d2a7deb7f62?auto=format&fit=crop&w=1280&q=85",
     "https://images.unsplash.com/photo-1490750967868-88aa4486c946?auto=format&fit=crop&w=1280&q=85",
     "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1280&q=85",
     "https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=1280&q=85",
-    "https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?auto=format&fit=crop&w=1280&q=85",
   ],
   "Bilim & Uzay": [
     "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1280&q=85",
@@ -107,8 +115,24 @@ function getRealSceneImageUrl(
   ) {
     return backendUrl;
   }
-  const pool = REAL_PHOTO_POOLS[theme] || REAL_PHOTO_POOLS["Doğa & Hayvanlar"];
+  const pool =
+    REAL_SCENE_PHOTO_POOL[theme] || REAL_SCENE_PHOTO_POOL["Doğa & Hayvanlar"];
   return pool[sceneIndex % pool.length];
+}
+
+function getRealChildCharacterUrl(
+  sceneIndex: number,
+  backendCharUrl?: string | null
+): string {
+  if (
+    backendCharUrl &&
+    (backendCharUrl.startsWith("http://") ||
+      backendCharUrl.startsWith("https://") ||
+      backendCharUrl.startsWith("data:image/"))
+  ) {
+    return backendCharUrl;
+  }
+  return REAL_CHILD_CHARACTER_POOL[sceneIndex % REAL_CHILD_CHARACTER_POOL.length];
 }
 
 function pickBestVideoMimeType(): { mimeType: string; ext: string } {
@@ -161,10 +185,9 @@ function speakAgeAppropriateDialogue(
     );
 
     if (matchingVoices.length > 0) {
-      // Çınar (6-9 yaş meraklı çocuk): daha genç/açık ses; Pıtırcık: neşeli yardımcı ses
       if (speaker === "Çınar") {
         utter.voice = matchingVoices[0];
-        utter.pitch = 1.32;
+        utter.pitch = 1.34;
         utter.rate = 1.06;
       } else {
         utter.voice =
@@ -173,7 +196,7 @@ function speakAgeAppropriateDialogue(
         utter.rate = 1.12;
       }
     } else {
-      utter.pitch = speaker === "Çınar" ? 1.32 : 1.48;
+      utter.pitch = speaker === "Çınar" ? 1.34 : 1.48;
       utter.rate = speaker === "Çınar" ? 1.06 : 1.12;
     }
 
@@ -185,7 +208,7 @@ function speakAgeAppropriateDialogue(
   }
 }
 
-function drawRealPhotoMotionFrame(params: {
+function drawRealChildAndSceneFrame(params: {
   ctx: CanvasRenderingContext2D;
   sc: StudioSceneItem;
   sceneIndex: number;
@@ -194,7 +217,8 @@ function drawRealPhotoMotionFrame(params: {
   sceneElapsedSec: number;
   sceneDurationSec: number;
   speakerText: string;
-  realImage?: HTMLImageElement;
+  realSceneImage?: HTMLImageElement;
+  realChildImage?: HTMLImageElement;
 }) {
   const {
     ctx,
@@ -205,7 +229,8 @@ function drawRealPhotoMotionFrame(params: {
     sceneElapsedSec,
     sceneDurationSec,
     speakerText,
-    realImage,
+    realSceneImage,
+    realChildImage,
   } = params;
 
   const w = 1280;
@@ -218,14 +243,14 @@ function drawRealPhotoMotionFrame(params: {
   ctx.fillStyle = "#090d16";
   ctx.fillRect(0, 0, w, h);
 
-  if (realImage && realImage.complete && realImage.naturalWidth > 0) {
-    // Gerçek görüntü üzerinde canlı sinematik hareket (yavaş yakınlaşma + yatay kaydırma)
-    const zoom = 1.05 + progress * 0.14;
+  // 1. Gerçek Sahne Arka Plan Fotoğrafı (Ken Burns hareketi)
+  if (realSceneImage && realSceneImage.complete && realSceneImage.naturalWidth > 0) {
+    const zoom = 1.04 + progress * 0.12;
     const dir = sceneIndex % 2 === 0 ? 1 : -1;
-    const panX = dir * ((progress - 0.5) * 64 + Math.sin(elapsedSec * 0.8) * 10);
-    const panY = Math.cos(elapsedSec * 0.6 + sceneIndex) * 14;
+    const panX = dir * ((progress - 0.5) * 56 + Math.sin(elapsedSec * 0.8) * 10);
+    const panY = Math.cos(elapsedSec * 0.6 + sceneIndex) * 12;
 
-    const imgRatio = realImage.naturalWidth / realImage.naturalHeight;
+    const imgRatio = realSceneImage.naturalWidth / realSceneImage.naturalHeight;
     const canvasRatio = w / h;
 
     let baseW = w;
@@ -238,19 +263,14 @@ function drawRealPhotoMotionFrame(params: {
       baseH = baseW / imgRatio;
     }
 
-    const drawX = (w - baseW) / 2 + panX;
-    const drawY = (h - baseH) / 2 + panY;
-
-    ctx.drawImage(realImage, drawX, drawY, baseW, baseH);
-
-    // Hafif sinematik kenar karartması
-    const grad = ctx.createLinearGradient(0, h * 0.55, 0, h);
-    grad.addColorStop(0, "rgba(2, 6, 23, 0)");
-    grad.addColorStop(1, "rgba(2, 6, 23, 0.78)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, h * 0.55, w, h * 0.45);
+    ctx.drawImage(
+      realSceneImage,
+      (w - baseW) / 2 + panX,
+      (h - baseH) / 2 + panY,
+      baseW,
+      baseH
+    );
   } else {
-    // Görsel yüklenirken yüksek kontrastlı koyu sinematik arka plan
     const fallbackGrad = ctx.createLinearGradient(0, 0, w, h);
     fallbackGrad.addColorStop(0, "#0f172a");
     fallbackGrad.addColorStop(1, "#1e293b");
@@ -258,8 +278,79 @@ function drawRealPhotoMotionFrame(params: {
     ctx.fillRect(0, 0, w, h);
   }
 
-  // Üst ince sahne göstergesi
-  ctx.fillStyle = "rgba(2, 6, 23, 0.58)";
+  // Alt kısımda sinematik gradyan
+  const bottomGrad = ctx.createLinearGradient(0, h * 0.55, 0, h);
+  bottomGrad.addColorStop(0, "rgba(2, 6, 23, 0)");
+  bottomGrad.addColorStop(1, "rgba(2, 6, 23, 0.82)");
+  ctx.fillStyle = bottomGrad;
+  ctx.fillRect(0, h * 0.55, w, h * 0.45);
+
+  // 2. 6-9 Yaş Gerçek Çocuk Karakter (Çınar) — Gerçek Fotoğraf Portresi ile Canlı Hareket
+  if (realChildImage && realChildImage.complete && realChildImage.naturalWidth > 0) {
+    const isCinarSpeaking = sc.speaker === "Çınar";
+    const childBounce = isCinarSpeaking
+      ? Math.sin(elapsedSec * 7) * 8
+      : Math.sin(elapsedSec * 2.5) * 3;
+    const childScale = isCinarSpeaking
+      ? 1.04 + Math.sin(elapsedSec * 6) * 0.02
+      : 1.0;
+
+    const cardW = 240 * childScale;
+    const cardH = 300 * childScale;
+    const cardX = 68;
+    const cardY = 278 + childBounce;
+
+    ctx.save();
+    // Konuşurken hafif vurgu çerçevesi
+    if (isCinarSpeaking) {
+      ctx.shadowColor = "rgba(250, 204, 21, 0.65)";
+      ctx.shadowBlur = 22;
+    }
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 24);
+    ctx.clip();
+
+    const cRatio = realChildImage.naturalWidth / realChildImage.naturalHeight;
+    const boxRatio = cardW / cardH;
+    let drawCW = cardW;
+    let drawCH = cardH;
+    if (cRatio > boxRatio) {
+      drawCH = cardH;
+      drawCW = drawCH * cRatio;
+    } else {
+      drawCW = cardW;
+      drawCH = drawCW / cRatio;
+    }
+
+    ctx.drawImage(
+      realChildImage,
+      cardX + (cardW - drawCW) / 2,
+      cardY + (cardH - drawCH) / 2,
+      drawCW,
+      drawCH
+    );
+    ctx.restore();
+
+    ctx.strokeStyle = isCinarSpeaking ? "#facc15" : "rgba(255,255,255,0.45)";
+    ctx.lineWidth = isCinarSpeaking ? 4 : 2;
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 24);
+    ctx.stroke();
+
+    // Karakter isim etiketi
+    ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
+    ctx.beginPath();
+    ctx.roundRect(cardX + 12, cardY + cardH - 38, cardW - 24, 28, 8);
+    ctx.fill();
+    ctx.fillStyle = "#fef08a";
+    ctx.font = "bold 14px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Çınar (6–9 Yaş)", cardX + cardW / 2, cardY + cardH - 19);
+    ctx.textAlign = "left";
+  }
+
+  // 3. Üst İnce Sahne Bandı
+  ctx.fillStyle = "rgba(2, 6, 23, 0.62)";
   ctx.fillRect(0, 0, w, 46);
   ctx.fillStyle = "#f8fafc";
   ctx.font = "bold 17px sans-serif";
@@ -271,7 +362,7 @@ function drawRealPhotoMotionFrame(params: {
     29
   );
 
-  // Altta konuşmacı ve senkronize altyazı
+  // 4. Altta Senkronize Altyazı Şeridi
   const words = speakerText ? speakerText.split(/\s+/) : [];
   const visibleWords = Math.max(
     1,
@@ -279,7 +370,7 @@ function drawRealPhotoMotionFrame(params: {
   );
   const subText = words.slice(0, visibleWords).join(" ");
 
-  ctx.fillStyle = "rgba(2, 6, 23, 0.78)";
+  ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
   ctx.fillRect(96, 618, 1088, 72);
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 22px sans-serif";
@@ -388,13 +479,13 @@ export default function AnimationStudioPage() {
       setScenes(nextScenes);
       setActFilter("ALL");
 
-      // Her sahneye gerçek görsel eşlemesini hemen hazırla
       const initialRenders: Record<number, SceneRenderMeta> = {};
       nextScenes.forEach((sc, idx) => {
         initialRenders[sc.scene_number] = {
-          video_url: `scene://${data.episodeCode}/real-${sc.scene_number}.mp4`,
+          video_url: `scene://${data.episodeCode}/real-child-${sc.scene_number}.mp4`,
           preview_image_url: getRealSceneImageUrl(theme, idx, null),
-          render_mode: "real-photo-motion",
+          character_image_url: getRealChildCharacterUrl(idx, null),
+          render_mode: "real-child-and-scene",
           render_status: "ready",
         };
       });
@@ -477,23 +568,29 @@ export default function AnimationStudioPage() {
           }
           const apiMatch = Array.isArray(data?.renderedItems)
             ? data.renderedItems.find(
-                (r: { scene_number?: number; preview_image_url?: string }) =>
-                  r.scene_number === sc.scene_number
+                (r: {
+                  scene_number?: number;
+                  preview_image_url?: string;
+                  character_image_url?: string;
+                }) => r.scene_number === sc.scene_number
               )
             : null;
 
-          const chosenImg = getRealSceneImageUrl(
-            theme,
-            idx + (targetSceneNumber !== null ? 1 : 0),
-            apiMatch?.preview_image_url
-          );
-
+          const bump = targetSceneNumber !== null ? 1 : 0;
           next[sc.scene_number] = {
             video_url:
               apiMatch?.video_url ||
-              `scene://${episodeCode}/real-${sc.scene_number}.mp4`,
-            preview_image_url: chosenImg,
-            render_mode: "real-photo-motion",
+              `scene://${episodeCode}/real-child-${sc.scene_number}.mp4`,
+            preview_image_url: getRealSceneImageUrl(
+              theme,
+              idx + bump,
+              apiMatch?.preview_image_url
+            ),
+            character_image_url: getRealChildCharacterUrl(
+              idx + bump,
+              apiMatch?.character_image_url
+            ),
+            render_mode: "real-child-and-scene",
             render_status: "ready",
           };
         });
@@ -502,8 +599,8 @@ export default function AnimationStudioPage() {
 
       setStageBanner(
         targetSceneNumber !== null
-          ? `Sahne #${targetSceneNumber} için gerçek görüntü güncellendi.`
-          : `${scenes.length} sahne için gerçek görüntüler hazırlandı.`
+          ? `Sahne #${targetSceneNumber} için 6–9 yaş gerçek çocuk ve sahne görüntüsü güncellendi.`
+          : `${scenes.length} sahne için 6–9 yaş gerçek çocuk ve sahne görüntüleri hazırlandı.`
       );
     } catch {
       setErrorMsg("Sahne görüntüleri hazırlanırken hata oluştu.");
@@ -555,7 +652,9 @@ export default function AnimationStudioPage() {
     stopRecordingRef.current = false;
     setErrorMsg(null);
     setStageBanner(null);
-    setVideoProgressText("Gerçek görüntüler yükleniyor ve video hazırlanıyor...");
+    setVideoProgressText(
+      "6–9 yaş gerçek çocuk karakter ve sahne görüntüleri yükleniyor..."
+    );
 
     try {
       const manifestRes = await fetch("/api/studio/export-video", {
@@ -589,25 +688,46 @@ export default function AnimationStudioPage() {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      // Tüm sahneler için gerçek görüntüleri önceden yükle
-      const loadedImages: Record<number, HTMLImageElement> = {};
+      const loadedSceneImages: Record<number, HTMLImageElement> = {};
+      const loadedChildImages: Record<number, HTMLImageElement> = {};
+
       await Promise.all(
         scenes.map(async (sc, idx) => {
-          const imgUrl = getRealSceneImageUrl(
+          const sceneUrl = getRealSceneImageUrl(
             theme,
             idx,
             renderByScene[sc.scene_number]?.preview_image_url
           );
+          const childUrl = getRealChildCharacterUrl(
+            idx,
+            renderByScene[sc.scene_number]?.character_image_url
+          );
+
           try {
             const img = new Image();
             img.crossOrigin = "anonymous";
             await new Promise<void>((resImg) => {
               img.onload = () => {
-                loadedImages[sc.scene_number] = img;
+                loadedSceneImages[sc.scene_number] = img;
                 resImg();
               };
               img.onerror = () => resImg();
-              img.src = imgUrl;
+              img.src = sceneUrl;
+            });
+          } catch {
+            // ignore
+          }
+
+          try {
+            const cImg = new Image();
+            cImg.crossOrigin = "anonymous";
+            await new Promise<void>((resChild) => {
+              cImg.onload = () => {
+                loadedChildImages[sc.scene_number] = cImg;
+                resChild();
+              };
+              cImg.onerror = () => resChild();
+              cImg.src = childUrl;
             });
           } catch {
             // ignore
@@ -677,7 +797,7 @@ export default function AnimationStudioPage() {
             break;
           }
 
-          drawRealPhotoMotionFrame({
+          drawRealChildAndSceneFrame({
             ctx,
             sc,
             sceneIndex: i,
@@ -686,7 +806,8 @@ export default function AnimationStudioPage() {
             sceneElapsedSec: sceneElapsed,
             sceneDurationSec: actualSceneSec,
             speakerText: dialogue,
-            realImage: loadedImages[sc.scene_number],
+            realSceneImage: loadedSceneImages[sc.scene_number],
+            realChildImage: loadedChildImages[sc.scene_number],
           });
 
           setVideoProgressText(
@@ -724,7 +845,7 @@ export default function AnimationStudioPage() {
       setExportedVideoExt(ext);
       setExportedVideoUrl(url);
       setStageBanner(
-        `${episodeCode} için gerçek görüntülü video (${Math.round(
+        `${episodeCode} için 6–9 yaş gerçek çocuk karakterli ve gerçek görüntülü video (${Math.round(
           elapsedSec
         )} sn) ve SRT altyazısı oluşturuldu.`
       );
@@ -822,7 +943,7 @@ export default function AnimationStudioPage() {
                 Gerçek Görüntülü Video Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                Gerçek Sahne Görüntüleri • 6–9 Yaş Seslendirme • Önce Türkçe, Sonra Çok Dilli
+                6–9 Yaş Gerçek Çocuk Karakter • Gerçek Sahne Görüntüleri • Önce Türkçe, Sonra Çok Dilli
               </p>
             </div>
           </div>
@@ -838,14 +959,22 @@ export default function AnimationStudioPage() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6 text-xs">
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {Object.values(STUDIO_CHARACTERS).map((char) => (
+          {Object.values(STUDIO_CHARACTERS).map((char, idx) => (
             <div
               key={char.key}
               className="rounded-2xl bg-slate-900 border border-white/10 p-4 flex items-start gap-3"
             >
-              <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-300 flex items-center justify-center shrink-0">
-                <Users className="w-5 h-5" />
-              </div>
+              {char.name === "Çınar" ? (
+                <img
+                  src={getRealChildCharacterUrl(idx, null)}
+                  alt="Çınar 6–9 yaş gerçek çocuk karakter"
+                  className="w-12 h-12 rounded-xl object-cover shrink-0 border border-amber-400/40"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-sky-500/15 text-sky-300 flex items-center justify-center shrink-0">
+                  <Users className="w-5 h-5" />
+                </div>
+              )}
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-black text-white">{char.name}</h2>
@@ -876,7 +1005,7 @@ export default function AnimationStudioPage() {
               </span>
             </span>
             <span className="text-[11px] text-slate-400">
-              Curriculum → Script → Real Visuals → Localization
+              Curriculum → Script → 6–9 Yaş Gerçek Karakter & Sahne → Localization
             </span>
           </div>
 
@@ -997,7 +1126,7 @@ export default function AnimationStudioPage() {
                   <span>
                     {renderingScenes && renderingSceneNo === null
                       ? "Görüntüler Hazırlanıyor..."
-                      : "Gerçek Sahne Görüntülerini Hazırla"}
+                      : "Gerçek Karakter & Sahne Hazırla"}
                   </span>
                 </button>
 
@@ -1210,6 +1339,10 @@ export default function AnimationStudioPage() {
                   idx,
                   renderMeta?.preview_image_url
                 );
+                const cardChildUrl = getRealChildCharacterUrl(
+                  idx,
+                  renderMeta?.character_image_url
+                );
 
                 return (
                   <div
@@ -1257,17 +1390,24 @@ export default function AnimationStudioPage() {
                       </div>
                     )}
 
-                    <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/25 p-2.5 space-y-1.5 text-[11px]">
+                    <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/25 p-2.5 space-y-2 text-[11px]">
                       <div className="flex items-center justify-between text-emerald-200 font-bold">
                         <span>
-                          Gerçek Sahne Görüntüsü ({renderMeta?.render_status || "ready"})
+                          6–9 Yaş Gerçek Çocuk Karakter & Gerçek Sahne
                         </span>
                       </div>
-                      <img
-                        src={cardImageUrl}
-                        alt={`Sahne #${sc.scene_number} gerçek görüntü`}
-                        className="w-full h-36 object-cover rounded-lg border border-white/10"
-                      />
+                      <div className="grid grid-cols-3 gap-2">
+                        <img
+                          src={cardChildUrl}
+                          alt={`Sahne #${sc.scene_number} 6-9 yaş çocuk karakter`}
+                          className="w-full h-32 object-cover rounded-lg border border-amber-400/30"
+                        />
+                        <img
+                          src={cardImageUrl}
+                          alt={`Sahne #${sc.scene_number} gerçek görüntü`}
+                          className="col-span-2 w-full h-32 object-cover rounded-lg border border-white/10"
+                        />
+                      </div>
                     </div>
 
                     <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-1 text-[11px] text-slate-400">
@@ -1293,7 +1433,7 @@ export default function AnimationStudioPage() {
                           {renderingScenes &&
                           renderingSceneNo === sc.scene_number
                             ? "Güncelleniyor..."
-                            : "Gerçek Görüntüyü Değiştir"}
+                            : "Karakter & Sahne Görselini Değiştir"}
                         </span>
                       </button>
                     </div>
