@@ -59,7 +59,7 @@ interface SceneRenderMeta {
   render_status: string;
 }
 
-type VideoDurationMode = "FULL_8M" | "FAST_PREVIEW";
+type VideoDurationMode = "FAST_PREVIEW" | "FULL_8M";
 
 const THEMES: StudioTheme[] = [
   "Doğa & Hayvanlar",
@@ -75,7 +75,7 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
 ];
 
 const CINEMATIC_LEAD_ANCHOR =
-  "Photorealistic live-action cinema shot, solo middle-aged man with salt-and-pepper silver-gray hair and neatly trimmed beard, wearing an off-white chunky knit sweater under a dark brown leather jacket, strictly no children characters, no cartoon creatures, no text or subtitles";
+  "Photorealistic live-action cinema shot, solo middle-aged man with salt-and-pepper silver-gray hair and neatly trimmed beard wearing an off-white chunky knit sweater under a dark brown leather jacket, actively speaking, walking and gesturing naturally, strictly no children characters, no cartoon creatures, no text or subtitles";
 
 const CINEMATIC_ENVIRONMENTS = [
   "modern dark analytics room with glowing data monitors and network graphs, moody blue and warm rim lighting",
@@ -94,7 +94,7 @@ function buildCinematicFlowPrompt(
   const env =
     CINEMATIC_ENVIRONMENTS[sceneIndex % CINEMATIC_ENVIRONMENTS.length];
   const actionByAct: Record<StudioSceneItem["act_name"], string> = {
-    Hook: "speaking directly to camera with calm conviction and subtle natural hand gesture",
+    Hook: "speaking directly to camera with calm conviction and natural hand gestures",
     Problem: "examining details thoughtfully and turning toward the subject with focused expression",
     Discovery: "walking smoothly and gesturing naturally while explaining a key insight",
     Quiz: "pausing with an engaging, reflective expression as if inviting a thoughtful answer",
@@ -103,28 +103,70 @@ function buildCinematicFlowPrompt(
 
   return [
     `${CINEMATIC_LEAD_ANCHOR}, set in a ${env}.`,
-    `Scene theme: ${topic || sc.on_screen_concept_tr}.`,
+    `Scene topic: ${topic || sc.on_screen_concept_tr}.`,
     `Action: ${actionByAct[sc.act_name]} (${sc.visual_prompt_3d}).`,
-    `Camera: ${sc.camera_note || "slow dolly medium shot"}, 35mm cinema lens, shallow depth of field, natural film grain, 16:9 widescreen, strictly no text, no title cards, no logos.`,
+    `Camera: ${sc.camera_note || "smooth dolly medium shot"}, 35mm cinema lens, shallow depth of field, natural film grain, 16:9 widescreen, strictly no text, no title cards, no logos.`,
   ].join(" ");
 }
 
-function pickBestVideoMimeType(): { mimeType: string; ext: string } {
+function pickMp4FirstMimeType(): { mimeType: string; ext: "mp4" | "webm" } {
   if (typeof MediaRecorder === "undefined") {
-    return { mimeType: "", ext: "webm" };
+    return { mimeType: "", ext: "mp4" };
   }
-  const candidates = [
+  const mp4Candidates = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4;codecs=avc1,mp4a.40.2",
+    "video/mp4",
+  ];
+  for (const type of mp4Candidates) {
+    if (MediaRecorder.isTypeSupported(type)) {
+      return { mimeType: type, ext: "mp4" };
+    }
+  }
+
+  const webmCandidates = [
     "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
     "video/webm",
-    "video/mp4",
   ];
-  for (const type of candidates) {
+  for (const type of webmCandidates) {
     if (MediaRecorder.isTypeSupported(type)) {
-      return { mimeType: type, ext: type.includes("mp4") ? "mp4" : "webm" };
+      return { mimeType: type, ext: "webm" };
     }
   }
-  return { mimeType: "", ext: "webm" };
+  return { mimeType: "", ext: "mp4" };
+}
+
+function speakCleanBrowserVoice(text: string, lang: StudioLang) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+    window.speechSynthesis.cancel();
+
+    const utter = new SpeechSynthesisUtterance(text);
+    const localeMap: Record<StudioLang, string> = {
+      tr: "tr-TR",
+      en: "en-US",
+      de: "de-DE",
+      ar: "ar-SA",
+    };
+    const voices = window.speechSynthesis.getVoices();
+    const matching = voices.filter((v) =>
+      v.lang.toLowerCase().startsWith(lang)
+    );
+    if (matching.length > 0) {
+      utter.voice = matching[0];
+    }
+    utter.lang = localeMap[lang] || "tr-TR";
+    utter.pitch = 1.0;
+    utter.rate = 0.98;
+    utter.volume = 1.0;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore
+  }
 }
 
 function wrapSubtitleLines(
@@ -159,7 +201,7 @@ function wrapSubtitleLines(
   return lines;
 }
 
-function drawCinematicMotionScene(
+function drawActiveMovingCharacterScene(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
@@ -199,81 +241,100 @@ function drawCinematicMotionScene(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Sinematik arka plan ışık derinliği ve hareketli bokeh
-  const glowX = w * 0.72 + Math.sin(t * 0.9 + sceneIndex) * 35;
-  const glowY = h * 0.3 + Math.cos(t * 0.7 + sceneIndex) * 18;
-  const radial = ctx.createRadialGradient(glowX, glowY, 12, glowX, glowY, 340);
-  radial.addColorStop(0, "rgba(251, 191, 36, 0.28)");
+  // Dinamik ışık ve derinlik kaydırma
+  const glowX = w * 0.68 + Math.sin(t * 1.4 + sceneIndex) * 55;
+  const glowY = h * 0.32 + Math.cos(t * 1.1 + sceneIndex) * 28;
+  const radial = ctx.createRadialGradient(glowX, glowY, 12, glowX, glowY, 360);
+  radial.addColorStop(0, "rgba(251, 191, 36, 0.3)");
   radial.addColorStop(1, "rgba(251, 191, 36, 0)");
   ctx.fillStyle = radial;
   ctx.beginPath();
-  ctx.arc(glowX, glowY, 340, 0, Math.PI * 2);
+  ctx.arc(glowX, glowY, 360, 0, Math.PI * 2);
   ctx.fill();
 
-  // Arka plan mimari / ufuk derinlik çizgileri (kamera kaydırma hissi)
-  const panShift = Math.sin(t * 0.8 + sceneIndex) * 28;
-  ctx.fillStyle = "rgba(15, 23, 42, 0.42)";
+  const panShift = Math.sin(t * 1.2 + sceneIndex) * 48;
+  ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
   for (let i = 0; i < 6; i++) {
-    const bx = i * 240 - 60 + panShift;
-    const bh = 240 + ((i * 47 + sceneIndex * 31) % 160);
-    ctx.fillRect(bx, h - bh, 170, bh);
+    const bx = i * 240 - 70 + panShift;
+    const bh = 230 + ((i * 53 + sceneIndex * 29) % 150);
+    ctx.fillRect(bx, h - bh, 175, bh);
   }
 
-  // Ön planda sinematik karakter silueti ve konuşma/el jest hareketi
-  const charX = w * 0.5 + Math.sin(t * 1.1) * 18;
-  const breathY = Math.sin(t * 2.6) * 5;
-  const headNod = isSpeaking ? Math.sin(t * 7.5) * 3 : Math.sin(t * 1.8) * 1.5;
-  const handGestureY = isSpeaking ? Math.sin(t * 6.2) * 16 : 0;
+  // Karakter yürüme ve konuşma hareketi
+  const walkX = w * 0.5 + Math.sin(t * 1.8) * 52;
+  const walkBounceY = Math.abs(Math.sin(t * 5.2)) * 8;
+  const headTilt = isSpeaking ? Math.sin(t * 8.5) * 0.08 : Math.sin(t * 2.2) * 0.03;
+  const rightArmSwing = isSpeaking ? Math.sin(t * 7.0) * 24 : Math.sin(t * 2.5) * 8;
+  const leftArmSwing = isSpeaking ? -Math.sin(t * 6.5) * 20 : -Math.sin(t * 2.5) * 6;
 
   ctx.save();
-  ctx.translate(charX, h * 0.62 + breathY);
+  ctx.translate(walkX, h * 0.61 - walkBounceY);
 
-  // Omuz ve kahverengi deri ceket gövdesi
+  // Sol kol (hareketli)
+  ctx.strokeStyle = "#3f2719";
+  ctx.lineWidth = 34;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-92, 10);
+  ctx.lineTo(-125, 85 + leftArmSwing);
+  ctx.stroke();
+
+  // Kahverengi deri ceket gövdesi
   ctx.fillStyle = "#3f2719";
   ctx.beginPath();
-  ctx.roundRect(-115, -45, 230, 290, 48);
+  ctx.roundRect(-105, -38, 210, 275, 44);
   ctx.fill();
 
   // Krem triko kazak iç katmanı
   ctx.fillStyle = "#e7e5e4";
   ctx.beginPath();
-  ctx.moveTo(-42, -45);
-  ctx.lineTo(42, -45);
-  ctx.lineTo(26, 175);
-  ctx.lineTo(-26, 175);
+  ctx.moveTo(-38, -38);
+  ctx.lineTo(38, -38);
+  ctx.lineTo(24, 165);
+  ctx.lineTo(-24, 165);
   ctx.closePath();
   ctx.fill();
 
-  // Hareketli el jesti
+  // Sağ kol ve el jesti
+  ctx.strokeStyle = "#3f2719";
+  ctx.lineWidth = 34;
+  ctx.beginPath();
+  ctx.moveTo(92, 10);
+  ctx.lineTo(132, 62 - rightArmSwing);
+  ctx.stroke();
+
   ctx.fillStyle = "#d6a382";
   ctx.beginPath();
-  ctx.arc(72, 45 - handGestureY, 18, 0, Math.PI * 2);
+  ctx.arc(136, 58 - rightArmSwing, 16, 0, Math.PI * 2);
   ctx.fill();
 
-  // Baş ve kır saç/sakal
+  // Baş, kır saç, sakal ve konuşma ağzı
   ctx.save();
-  ctx.translate(0, -108 + headNod);
+  ctx.translate(0, -104);
+  ctx.rotate(headTilt);
+
   ctx.fillStyle = "#d6a382";
   ctx.beginPath();
-  ctx.ellipse(0, 0, 42, 52, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 40, 50, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Kır saç
   ctx.fillStyle = "#cbd5e1";
   ctx.beginPath();
-  ctx.ellipse(0, -28, 44, 24, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(0, -26, 42, 22, 0, Math.PI, Math.PI * 2);
   ctx.fill();
 
-  // Kır sakal ve konuşma ağzı hareketi
+  // Kır sakal
   ctx.fillStyle = "#94a3b8";
   ctx.beginPath();
-  ctx.arc(0, 16, 36, 0.1 * Math.PI, 0.9 * Math.PI);
+  ctx.arc(0, 15, 34, 0.1 * Math.PI, 0.9 * Math.PI);
   ctx.fill();
 
-  const mouthOpen = isSpeaking ? 3 + Math.abs(Math.sin(t * 14)) * 6 : 1.5;
-  ctx.fillStyle = "#451a1a";
+  // Konuşma sırasında açılıp kapanan ağız
+  const mouthOpen = isSpeaking ? 2 + Math.abs(Math.sin(t * 16)) * 7 : 1.5;
+  ctx.fillStyle = "#3b1515";
   ctx.beginPath();
-  ctx.ellipse(0, 22, 10, mouthOpen, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 21, 9, mouthOpen, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
@@ -325,9 +386,9 @@ function drawCinematicFrame(params: {
   if (hasVideo && sceneVideo) {
     ctx.drawImage(sceneVideo, 0, 0, w, h);
   } else if (hasImage && sceneImage) {
-    const zoom = 1.03 + Math.sin(progress * Math.PI) * 0.04;
-    const panX = Math.sin(progress * Math.PI * 2) * 16;
-    const panY = Math.cos(progress * Math.PI) * 8;
+    const zoom = 1.04 + Math.sin(progress * Math.PI * 2) * 0.05;
+    const panX = Math.sin(progress * Math.PI * 2) * 26;
+    const panY = Math.cos(progress * Math.PI * 2) * 14;
     const dw = w * zoom;
     const dh = h * zoom;
     ctx.drawImage(
@@ -338,7 +399,7 @@ function drawCinematicFrame(params: {
       dh
     );
   } else {
-    drawCinematicMotionScene(
+    drawActiveMovingCharacterScene(
       ctx,
       w,
       h,
@@ -383,25 +444,31 @@ function drawCinematicFrame(params: {
   ctx.textAlign = "left";
 }
 
-function startSceneWavPlayback(
+function playRealSpeechIfAvailable(
   audioDataUrl: string | null | undefined,
+  dialogue: string,
+  lang: StudioLang,
   audioCtx: AudioContext | null,
   audioDest: MediaStreamAudioDestinationNode | null
 ): HTMLAudioElement | null {
-  if (!audioDataUrl || !audioDataUrl.startsWith("data:audio/")) return null;
-  try {
-    const audioEl = new Audio(audioDataUrl);
-    audioEl.volume = 1.0;
-    if (audioCtx && audioDest) {
-      const src = audioCtx.createMediaElementSource(audioEl);
-      src.connect(audioDest);
-      src.connect(audioCtx.destination);
+  if (audioDataUrl && audioDataUrl.startsWith("data:audio/")) {
+    try {
+      const audioEl = new Audio(audioDataUrl);
+      audioEl.volume = 1.0;
+      if (audioCtx && audioDest) {
+        const src = audioCtx.createMediaElementSource(audioEl);
+        src.connect(audioDest);
+        src.connect(audioCtx.destination);
+      }
+      audioEl.play().catch(() => {});
+      return audioEl;
+    } catch {
+      // ignore
     }
-    audioEl.play().catch(() => {});
-    return audioEl;
-  } catch {
-    return null;
   }
+
+  speakCleanBrowserVoice(dialogue, lang);
+  return null;
 }
 
 export default function CinematicRealisticStudioPage() {
@@ -451,7 +518,9 @@ export default function CinematicRealisticStudioPage() {
     useState<YoutubePublishResult | null>(null);
   const [srtContent, setSrtContent] = useState<string | null>(null);
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
-  const [exportedVideoExt, setExportedVideoExt] = useState<string>("webm");
+  const [exportedVideoExt, setExportedVideoExt] = useState<"mp4" | "webm">(
+    "mp4"
+  );
   const [stageBanner, setStageBanner] = useState<string | null>(null);
 
   const stopRecordingRef = useRef(false);
@@ -650,7 +719,7 @@ export default function CinematicRealisticStudioPage() {
         const chunk = scenes.slice(i, i + batchSize);
         const doneSoFar = Math.min(i + chunk.length, scenes.length);
         setStageBanner(
-          `Gerçek ses kayıtları üretiliyor (${doneSoFar}/${scenes.length})...`
+          `Konuşma sesleri hazırlanıyor (${doneSoFar}/${scenes.length})...`
         );
 
         const res = await fetch("/api/studio/synthesize-audio", {
@@ -670,7 +739,7 @@ export default function CinematicRealisticStudioPage() {
           mergedMap[it.scene_number] = {
             audio_url: it.audio_url || null,
             estimated_speech_sec: Number(it.estimated_speech_sec || 3.5),
-            tts_status: it.tts_status || "READY_WAV_TTS",
+            tts_status: it.tts_status || "READY_BROWSER_VOICE",
           };
         }
 
@@ -678,7 +747,7 @@ export default function CinematicRealisticStudioPage() {
       }
 
       setStageBanner(
-        `${scenes.length} sahne için oynatılabilir WAV ses dosyaları hazırlandı.`
+        `${scenes.length} sahne için temiz konuşma seslendirme hattı hazırlandı.`
       );
     } catch {
       setErrorMsg("Seslendirme sırasında bir hata oluştu.");
@@ -706,7 +775,7 @@ export default function CinematicRealisticStudioPage() {
       for (let start = 0; start < targetList.length; start += batchSize) {
         const chunk = targetList.slice(start, start + batchSize);
         setStageBanner(
-          `Sinematik sahne ve hareket agentı çalışıyor (${Math.min(
+          `Sinematik hareket ve karakter agentı çalışıyor (${Math.min(
             start + chunk.length,
             targetList.length
           )}/${targetList.length})...`
@@ -737,7 +806,7 @@ export default function CinematicRealisticStudioPage() {
               next[item.scene_number] = {
                 video_url: item.video_url,
                 preview_image_url: item.preview_image_url || null,
-                render_mode: item.render_mode || "Sinematik Gerçekçi AI",
+                render_mode: item.render_mode || "Sinematik Hareket Motoru",
                 render_status: item.render_status || "completed",
               };
               completedCount += 1;
@@ -748,7 +817,7 @@ export default function CinematicRealisticStudioPage() {
       }
 
       setStageBanner(
-        `${completedCount} sahne sinematik gerçekçi modda hazırlandı.`
+        `${completedCount} sahne hareketli sinematik modda hazırlandı.`
       );
     } catch {
       setErrorMsg("Sahne üretimi sırasında hata oluştu.");
@@ -802,7 +871,7 @@ export default function CinematicRealisticStudioPage() {
     setErrorMsg(null);
     setStageBanner(null);
     setVideoProgressText(
-      "Sinematik hareketli sahneler ve gerçek ses kanalı birleştiriliyor..."
+      "Hareketli sahneler ve konuşma sesi birleştiriliyor..."
     );
 
     try {
@@ -902,7 +971,7 @@ export default function CinematicRealisticStudioPage() {
         }
       }
 
-      const fps = 20;
+      const fps = 24;
       const canvas = document.createElement("canvas");
       canvas.width = 1280;
       canvas.height = 720;
@@ -925,17 +994,6 @@ export default function CinematicRealisticStudioPage() {
         ? audioCtx.createMediaStreamDestination()
         : null;
 
-      // Sessiz sürekli taşıyıcı osilatör: ses kanalının hiç kesilmemesini ve video süresinin tam kaydedilmesini sağlar
-      let carrierOsc: OscillatorNode | null = null;
-      if (audioCtx && audioDest) {
-        carrierOsc = audioCtx.createOscillator();
-        const silentGain = audioCtx.createGain();
-        silentGain.gain.value = 0.0001;
-        carrierOsc.connect(silentGain);
-        silentGain.connect(audioDest);
-        carrierOsc.start();
-      }
-
       const canvasStream = canvas.captureStream(fps);
       const tracks =
         voiceEnabled && audioDest
@@ -946,13 +1004,13 @@ export default function CinematicRealisticStudioPage() {
           : canvasStream.getVideoTracks();
 
       const stream = new MediaStream(tracks);
-      const { mimeType, ext } = pickBestVideoMimeType();
+      const { mimeType, ext } = pickMp4FirstMimeType();
       const recorder = mimeType
         ? new MediaRecorder(stream, {
             mimeType,
-            videoBitsPerSecond: 3_500_000,
+            videoBitsPerSecond: 4_000_000,
           })
-        : new MediaRecorder(stream, { videoBitsPerSecond: 3_500_000 });
+        : new MediaRecorder(stream, { videoBitsPerSecond: 4_000_000 });
 
       const chunks: BlobPart[] = [];
       recorder.ondataavailable = (ev) => {
@@ -963,7 +1021,7 @@ export default function CinematicRealisticStudioPage() {
 
       const recordingDone = new Promise<Blob>((resolve) => {
         recorder.onstop = () => {
-          const finalMime = mimeType || "video/webm";
+          const finalMime = mimeType || "video/mp4";
           resolve(new Blob(chunks, { type: finalMime }));
         };
       });
@@ -971,8 +1029,8 @@ export default function CinematicRealisticStudioPage() {
       recorder.start(250);
 
       const scenesToRender =
-        durationMode === "FAST_PREVIEW" ? scenes.slice(0, 8) : scenes;
-      const targetTotalSec = durationMode === "FULL_8M" ? 480 : 32;
+        durationMode === "FAST_PREVIEW" ? scenes.slice(0, 6) : scenes;
+      const targetTotalSec = durationMode === "FULL_8M" ? 480 : 24;
       const perSceneSec = targetTotalSec / Math.max(1, scenesToRender.length);
 
       let elapsedSec = 0;
@@ -996,8 +1054,10 @@ export default function CinematicRealisticStudioPage() {
 
         let activeAudioEl: HTMLAudioElement | null = null;
         if (voiceEnabled) {
-          activeAudioEl = startSceneWavPlayback(
+          activeAudioEl = playRealSpeechIfAvailable(
             audioByScene[sc.scene_number]?.audio_url,
+            dialogue,
+            previewLang,
             audioCtx,
             audioDest
           );
@@ -1018,7 +1078,9 @@ export default function CinematicRealisticStudioPage() {
             sceneElapsedSec: sceneElapsed,
             sceneDurationSec: perSceneSec,
             speakerText: dialogue,
-            isSpeaking: Boolean(voiceEnabled && sceneElapsed < perSceneSec * 0.88),
+            isSpeaking: Boolean(
+              voiceEnabled && sceneElapsed < perSceneSec * 0.88
+            ),
             sceneVideo: clipVid,
             sceneImage: loadedSceneImgs[sc.scene_number],
           });
@@ -1028,7 +1090,7 @@ export default function CinematicRealisticStudioPage() {
               `${
                 durationMode === "FULL_8M"
                   ? "Tam Süre Sinematik Film (480 sn)"
-                  : "Hızlı Önizleme (32 sn)"
+                  : "Hızlı Sinematik Film (24 sn)"
               }: Sahne ${i + 1}/${scenesToRender.length} • ${Math.floor(
                 currentTotalElapsed
               )} / ${Math.round(targetTotalSec)} sn`
@@ -1040,6 +1102,13 @@ export default function CinematicRealisticStudioPage() {
 
         if (activeAudioEl) {
           activeAudioEl.pause();
+        }
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch {
+            // ignore
+          }
         }
         if (clipVid) {
           clipVid.pause();
@@ -1054,13 +1123,6 @@ export default function CinematicRealisticStudioPage() {
       }
 
       const blob = await recordingDone;
-      if (carrierOsc) {
-        try {
-          carrierOsc.stop();
-        } catch {
-          // ignore
-        }
-      }
       if (audioCtx) {
         await audioCtx.close().catch(() => {});
       }
@@ -1073,7 +1135,7 @@ export default function CinematicRealisticStudioPage() {
       setExportedVideoExt(ext);
       setExportedVideoUrl(url);
       setStageBanner(
-        `${episodeCode} için ${scenesToRender.length} sahnelik sesli ve hareketli sinematik film (${Math.round(
+        `${episodeCode} için ${scenesToRender.length} sahnelik hareketli film (${Math.round(
           elapsedSec
         )} sn) oluşturuldu.`
       );
@@ -1087,6 +1149,13 @@ export default function CinematicRealisticStudioPage() {
 
   function handleStopVideoBuild() {
     stopRecordingRef.current = true;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   function handleDownloadSrt() {
@@ -1167,7 +1236,7 @@ export default function CinematicRealisticStudioPage() {
                 Sinematik Gerçekçi Video Stüdyosu
               </h1>
               <p className="text-[11px] text-slate-400">
-                Sabit Karakter Kimliği • Çoklu Mekan Kurgu • Sesli & Hareketli Video Motoru
+                Sabit Karakter Kimliği • Çoklu Mekan Kurgu • Temiz Ses & Hareketli Video Motoru
               </p>
             </div>
           </div>
@@ -1205,7 +1274,7 @@ export default function CinematicRealisticStudioPage() {
               <span>Senaryo ve Sinematik Sahne Planlayıcı</span>
             </span>
             <span className="text-[11px] text-slate-400">
-              Senaryo → 1. WAV Ses → 2. Sinematik Sahne → 3. Sesli Film
+              Senaryo → 1. Temiz Ses → 2. Hareketli Sahne → 3. Video Oluştur
             </span>
           </div>
 
@@ -1312,7 +1381,7 @@ export default function CinematicRealisticStudioPage() {
                   <span>
                     {synthesizingAudio
                       ? "Ses Hazırlanıyor..."
-                      : "1. Seslendirme (WAV)"}
+                      : "1. Temiz Ses (TTS)"}
                   </span>
                 </button>
 
@@ -1326,7 +1395,7 @@ export default function CinematicRealisticStudioPage() {
                   <span>
                     {renderingScenes && renderingSceneNo === null
                       ? "Sahneler Üretiliyor..."
-                      : "2. Sinematik Sahne Üret"}
+                      : "2. Hareketli Sahne Üret"}
                   </span>
                 </button>
 
@@ -1360,7 +1429,7 @@ export default function CinematicRealisticStudioPage() {
                   }
                   className="bg-slate-950 border border-white/15 rounded-xl px-3 py-2.5 text-white font-bold outline-none"
                 >
-                  <option value="FAST_PREVIEW">Hızlı Film (32 sn • 8 Sahne)</option>
+                  <option value="FAST_PREVIEW">Hızlı Film (24 sn • 6 Sahne)</option>
                   <option value="FULL_8M">Tam Süre: 8 Dakika (480 sn)</option>
                 </select>
 
