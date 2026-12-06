@@ -51,26 +51,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rawResult = (await runEpisodeOrchestratorAgent({
+    const rawResult = await runEpisodeOrchestratorAgent({
       theme,
       topic,
       age_group: ageGroup,
       target_duration_sec: targetDurationSec,
       target_languages: targetLanguages,
-    })) as Record<string, unknown>;
+    });
 
     const episodeCode = String(
-      rawResult.episodeCode || `EP-3D-${Math.floor(100000 + Math.random() * 900000)}`
+      rawResult.episodeCode ||
+        `EP-3D-${Math.floor(100000 + Math.random() * 900000)}`
     );
-    const projectObj =
-      (rawResult.project as { title_tr?: string; synopsis_tr?: string } | undefined) ||
-      {};
     const titleTr = String(
-      rawResult.titleTr || projectObj.title_tr || topic
+      rawResult.titleTr || rawResult.project?.title_tr || topic
     );
     const synopsisTr = String(
       rawResult.synopsisTr ||
-        projectObj.synopsis_tr ||
+        rawResult.project?.synopsis_tr ||
         `"${theme}" temasında "${topic}" konusunu işleyen 6-9 yaş 3D animasyon bölümü.`
     );
     const finalDurationSec = Number(
@@ -78,11 +76,7 @@ export async function POST(req: NextRequest) {
     );
     const scenes = Array.isArray(rawResult.scenes) ? rawResult.scenes : [];
 
-    const youtubeCompliance = (rawResult.youtubeCompliance as {
-      madeForKids?: boolean;
-      coppaCompliant?: boolean;
-      privacyStatus?: string;
-    }) || {
+    const youtubeCompliance = rawResult.youtubeCompliance || {
       madeForKids: true,
       coppaCompliant: true,
       privacyStatus: "private",
@@ -97,7 +91,6 @@ export async function POST(req: NextRequest) {
           "CoppaComplianceAgent",
         ];
 
-    // İsteğe bağlı Supabase kaydı (hata verirse akışı kesmez)
     try {
       await supabaseAdmin.from("studio_episodes").upsert(
         {
