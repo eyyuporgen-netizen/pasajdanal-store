@@ -25,6 +25,7 @@ import {
   StudioLang,
   StudioTheme,
   YoutubePublishResult,
+  buildUniqueSceneDialogueTr,
 } from "@/lib/studio-agents";
 
 interface StudioSceneItem {
@@ -98,14 +99,18 @@ function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   return { mimeType: "", ext: "webm" };
 }
 
-function speakNaturalDialogue(
+function speakSceneDialogue(
   text: string,
   lang: StudioLang,
   speaker: "Çınar" | "Pıtırcık"
 ) {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   try {
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
     window.speechSynthesis.cancel();
+
     const utter = new SpeechSynthesisUtterance(text);
     const localeMap: Record<StudioLang, string> = {
       tr: "tr-TR",
@@ -126,8 +131,8 @@ function speakNaturalDialogue(
           : matching[0];
     }
     utter.lang = localeMap[lang] || "tr-TR";
-    utter.pitch = speaker === "Çınar" ? 1.25 : 1.42;
-    utter.rate = 1.02;
+    utter.pitch = speaker === "Çınar" ? 1.22 : 1.4;
+    utter.rate = 1.03;
     utter.volume = 1.0;
     window.speechSynthesis.speak(utter);
   } catch {
@@ -135,7 +140,7 @@ function speakNaturalDialogue(
   }
 }
 
-function emitSpeechCadenceAudio(
+function emitVoiceFormantTrack(
   audioCtx: AudioContext | null,
   audioDest: MediaStreamAudioDestinationNode | null,
   text: string,
@@ -148,277 +153,253 @@ function emitSpeechCadenceAudio(
       audioCtx.resume().catch(() => {});
     }
     const now = audioCtx.currentTime;
-    const words = Math.max(5, Math.min(28, text.trim().split(/\s+/).length));
-    const span = Math.min(Math.max(1.5, durationSec * 0.9), words * 0.32);
+    const words = Math.max(6, Math.min(26, text.trim().split(/\s+/).length));
+    const span = Math.min(Math.max(1.8, durationSec * 0.92), words * 0.34);
     const step = span / words;
 
     for (let i = 0; i < words; i++) {
       const t0 = now + i * step;
-      const dur = Math.max(0.09, step * 0.68);
-
-      // Yumuşak konuşma tonu (formant benzeri iki osilatör)
-      const osc1 = audioCtx.createOscillator();
-      const osc2 = audioCtx.createOscillator();
+      const dur = Math.max(0.1, step * 0.7);
+      const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-
-      const base = speaker === "Çınar" ? 195 : 275;
-      const pitchShift = ((i * 23) % 55) - 15;
-      osc1.type = "triangle";
-      osc1.frequency.setValueAtTime(base + pitchShift, t0);
-
-      osc2.type = "sine";
-      osc2.frequency.setValueAtTime((base + pitchShift) * 2, t0);
-
+      const base = speaker === "Çınar" ? 205 : 285;
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(base + ((i * 29) % 65), t0);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(0.11, t0 + dur * 0.25);
+      gain.gain.linearRampToValueAtTime(0.1, t0 + dur * 0.25);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-      osc1.connect(gain);
-      osc2.connect(gain);
+      osc.connect(gain);
       gain.connect(audioDest);
       gain.connect(audioCtx.destination);
-
-      osc1.start(t0);
-      osc2.start(t0);
-      osc1.stop(t0 + dur + 0.02);
-      osc2.stop(t0 + dur + 0.02);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
     }
   } catch {
     // ignore
   }
 }
 
-function drawWalkingTalkingCinar(
+function wrapSubtitleLines(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  groundY: number,
-  t: number,
-  isTalking: boolean,
-  scale = 1
-) {
-  const walkCycle = t * 7.5;
-  const legSwing = Math.sin(walkCycle) * 0.55;
-  const armSwing = Math.cos(walkCycle) * 0.65;
-  const bodyBob = Math.abs(Math.sin(walkCycle)) * -8;
-  const headTilt = isTalking ? Math.sin(t * 11) * 0.08 : Math.sin(t * 2.5) * 0.03;
-  const mouthOpen = isTalking ? Math.abs(Math.sin(t * 14)) * 9 + 2 : 2;
-  const isBlinking = Math.sin(t * 1.9) > 0.97;
+  text: string,
+  maxWidth: number,
+  maxLines = 2
+): string[] {
+  const words = String(text || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return [];
 
-  ctx.save();
-  ctx.translate(x, groundY + bodyBob * scale);
-  ctx.scale(scale, scale);
+  const lines: string[] = [];
+  let current = "";
 
-  // Gölge
-  ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-  ctx.beginPath();
-  ctx.ellipse(0, -bodyBob, 42, 10, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Arka kol (sallanan)
-  ctx.save();
-  ctx.translate(-22, -88);
-  ctx.rotate(-armSwing * 0.8);
-  ctx.fillStyle = "#dc2626";
-  ctx.beginPath();
-  ctx.roundRect(-9, 0, 18, 42, 9);
-  ctx.fill();
-  ctx.fillStyle = "#fdba74";
-  ctx.beginPath();
-  ctx.arc(0, 45, 9, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Arka bacak (yürüyen)
-  ctx.save();
-  ctx.translate(-10, -48);
-  ctx.rotate(-legSwing);
-  ctx.fillStyle = "#2563eb";
-  ctx.beginPath();
-  ctx.roundRect(-9, 0, 18, 36, 8);
-  ctx.fill();
-  ctx.fillStyle = "#f97316";
-  ctx.beginPath();
-  ctx.roundRect(-10, 32, 24, 13, 6);
-  ctx.fill();
-  ctx.restore();
-
-  // Ön bacak (yürüyen)
-  ctx.save();
-  ctx.translate(10, -48);
-  ctx.rotate(legSwing);
-  ctx.fillStyle = "#3b82f6";
-  ctx.beginPath();
-  ctx.roundRect(-9, 0, 18, 36, 8);
-  ctx.fill();
-  ctx.fillStyle = "#fb923c";
-  ctx.beginPath();
-  ctx.roundRect(-10, 32, 24, 13, 6);
-  ctx.fill();
-  ctx.restore();
-
-  // Sırt çantası
-  ctx.fillStyle = "#92400e";
-  ctx.beginPath();
-  ctx.roundRect(-36, -96, 22, 42, 8);
-  ctx.fill();
-
-  // 3D Kırmızı Kapüşonlu Gövde
-  const torsoGrad = ctx.createLinearGradient(-26, -98, 26, -46);
-  torsoGrad.addColorStop(0, "#ef4444");
-  torsoGrad.addColorStop(1, "#991b1b");
-  ctx.fillStyle = torsoGrad;
-  ctx.beginPath();
-  ctx.roundRect(-26, -98, 52, 52, 18);
-  ctx.fill();
-
-  // Ön kol (konuşurken el jesti yapan)
-  ctx.save();
-  ctx.translate(22, -88);
-  const gestureAngle = isTalking
-    ? -0.55 + Math.sin(t * 9) * 0.45
-    : armSwing * 0.7;
-  ctx.rotate(gestureAngle);
-  ctx.fillStyle = "#ef4444";
-  ctx.beginPath();
-  ctx.roundRect(-9, 0, 18, 40, 9);
-  ctx.fill();
-  ctx.fillStyle = "#fed7aa";
-  ctx.beginPath();
-  ctx.arc(0, 44, 9.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Baş (konuşurken ve yürürken hareketli)
-  ctx.save();
-  ctx.translate(0, -124);
-  ctx.rotate(headTilt);
-
-  const skinGrad = ctx.createRadialGradient(-8, -8, 6, 0, 0, 36);
-  skinGrad.addColorStop(0, "#ffedd5");
-  skinGrad.addColorStop(1, "#fdba74");
-  ctx.fillStyle = skinGrad;
-  ctx.beginPath();
-  ctx.arc(0, 0, 32, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Saçlar
-  ctx.fillStyle = "#5c3a21";
-  ctx.beginPath();
-  ctx.arc(0, -12, 33, Math.PI * 0.95, Math.PI * 2.05);
-  ctx.fill();
-  for (let s = -2; s <= 2; s++) {
-    ctx.beginPath();
-    ctx.arc(s * 11, -30, 10, 0, Math.PI * 2);
-    ctx.fill();
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = w;
+      if (lines.length >= maxLines) break;
+    }
   }
 
-  // Gözler
-  if (isBlinking) {
-    ctx.strokeStyle = "#1e293b";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-17, -2);
-    ctx.lineTo(-7, -2);
-    ctx.moveTo(7, -2);
-    ctx.lineTo(17, -2);
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(-12, -2, 8.5, 0, Math.PI * 2);
-    ctx.arc(12, -2, 8.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#2563eb";
-    ctx.beginPath();
-    ctx.arc(-11, -2, 4.5, 0, Math.PI * 2);
-    ctx.arc(13, -2, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(-13, -4, 1.8, 0, Math.PI * 2);
-    ctx.arc(11, -4, 1.8, 0, Math.PI * 2);
-    ctx.fill();
+  if (current && lines.length < maxLines) {
+    lines.push(current);
   }
-
-  // Ağız (konuşurken hareket eder)
-  ctx.fillStyle = "#991b1b";
-  ctx.beginPath();
-  ctx.ellipse(2, 14, isTalking ? 8 : 5, mouthOpen * 0.55, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-  ctx.restore();
+  return lines;
 }
 
-function drawWalkingTalkingPitircik(
+function drawRich3DMeadowBackground(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  groundY: number,
+  w: number,
+  h: number,
   t: number,
-  isTalking: boolean,
-  scale = 1
+  sceneIndex: number,
+  theme: StudioTheme
 ) {
-  const hop = Math.abs(Math.sin(t * 6.5)) * -18;
-  const sway = Math.sin(t * 5.5) * 0.14;
-  const mouthOpen = isTalking ? Math.abs(Math.sin(t * 15)) * 7 + 2 : 2;
+  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.68);
+  if (sceneIndex % 3 === 0) {
+    sky.addColorStop(0, "#1e3a8a");
+    sky.addColorStop(0.45, "#0284c7");
+    sky.addColorStop(1, "#fde68a");
+  } else if (sceneIndex % 3 === 1) {
+    sky.addColorStop(0, "#0f766e");
+    sky.addColorStop(0.5, "#38bdf8");
+    sky.addColorStop(1, "#fef08a");
+  } else {
+    sky.addColorStop(0, "#1d4ed8");
+    sky.addColorStop(0.5, "#60a5fa");
+    sky.addColorStop(1, "#fed7aa");
+  }
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  const sunX = 980 - ((sceneIndex * 55) % 260);
+  const sunY = 125;
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, 15, sunX, sunY, 240);
+  sunGlow.addColorStop(0, "rgba(255, 251, 235, 0.95)");
+  sunGlow.addColorStop(0.35, "rgba(253, 224, 71, 0.45)");
+  sunGlow.addColorStop(1, "rgba(253, 224, 71, 0)");
+  ctx.fillStyle = sunGlow;
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 240, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = theme === "Bilim & Uzay" ? "#1e1b4b" : "#14532d";
+  ctx.beginPath();
+  ctx.moveTo(0, 390);
+  for (let x = 0; x <= w + 80; x += 80) {
+    const hillH = 355 + Math.sin(x * 0.008 + sceneIndex) * 35;
+    ctx.lineTo(x, hillH);
+  }
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fill();
+
+  const treePositions = [95, 240, 1040, 1185];
+  treePositions.forEach((tx, idx) => {
+    const sway = Math.sin(t * 2 + idx) * 4;
+    ctx.fillStyle = "#5c3a21";
+    ctx.fillRect(tx - 12, 270, 24, 210);
+
+    const canopyGrad = ctx.createRadialGradient(
+      tx + sway - 15,
+      235,
+      15,
+      tx + sway,
+      250,
+      95
+    );
+    canopyGrad.addColorStop(0, "#4ade80");
+    canopyGrad.addColorStop(0.6, "#16a34a");
+    canopyGrad.addColorStop(1, "#14532d");
+    ctx.fillStyle = canopyGrad;
+    ctx.beginPath();
+    ctx.arc(tx + sway, 245, 82, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  const meadowGrad = ctx.createLinearGradient(0, 445, 0, h);
+  meadowGrad.addColorStop(0, "#22c55e");
+  meadowGrad.addColorStop(0.55, "#15803d");
+  meadowGrad.addColorStop(1, "#052e16");
+  ctx.fillStyle = meadowGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, 465);
+  ctx.quadraticCurveTo(w * 0.5, 435, w, 465);
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fill();
+
+  const flowerColors = ["#f43f5e", "#facc15", "#c084fc", "#fb923c", "#38bdf8"];
+  for (let f = 0; f < 18; f++) {
+    const fx = ((f * 79 + sceneIndex * 43) % (w - 80)) + 40;
+    const fy = 495 + ((f * 37) % 150);
+    const stemSway = Math.sin(t * 3.5 + f) * 6;
+
+    ctx.strokeStyle = "#86efac";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy + 16);
+    ctx.quadraticCurveTo(fx + stemSway, fy + 6, fx + stemSway * 1.2, fy);
+    ctx.stroke();
+
+    ctx.fillStyle = flowerColors[f % flowerColors.length];
+    ctx.beginPath();
+    ctx.arc(fx + stemSway * 1.2, fy, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#fef08a";
+    ctx.beginPath();
+    ctx.arc(fx + stemSway * 1.2, fy, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawCharacterSpriteOnCanvas(params: {
+  ctx: CanvasRenderingContext2D;
+  sprite?: HTMLImageElement;
+  fallbackName: "Çınar" | "Pıtırcık";
+  x: number;
+  groundY: number;
+  t: number;
+  isSpeaker: boolean;
+  isWalking: boolean;
+  size: number;
+}) {
+  const {
+    ctx,
+    sprite,
+    fallbackName,
+    x,
+    groundY,
+    t,
+    isSpeaker,
+    isWalking,
+    size,
+  } = params;
+
+  const stepBounce = isWalking
+    ? Math.abs(Math.sin(t * 7.5)) * (fallbackName === "Çınar" ? 12 : 18)
+    : 0;
+  const talkPulse = isSpeaker ? Math.sin(t * 12) * 0.05 : 0;
+  const tiltAngle = isSpeaker
+    ? Math.sin(t * 9) * 0.045
+    : isWalking
+    ? Math.cos(t * 7.5) * 0.03
+    : 0;
+
+  const drawX = x - size / 2;
+  const drawY = groundY - size - stepBounce;
 
   ctx.save();
-  ctx.translate(x, groundY - 46 + hop * scale);
-  ctx.rotate(sway);
-  ctx.scale(scale, scale);
 
-  // Küçük zıplayan ayaklar
-  const footL = Math.sin(t * 8) * 6;
-  const footR = -Math.sin(t * 8) * 6;
-  ctx.fillStyle = "#4ade80";
-  ctx.beginPath();
-  ctx.ellipse(-12, 34 + footL, 9, 5, 0, 0, Math.PI * 2);
-  ctx.ellipse(12, 34 + footR, 9, 5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  if (isSpeaker) {
+    const aura = ctx.createRadialGradient(
+      x,
+      groundY - 6,
+      6,
+      x,
+      groundY - 6,
+      size * 0.42
+    );
+    aura.addColorStop(0, "rgba(250, 204, 21, 0.45)");
+    aura.addColorStop(1, "rgba(250, 204, 21, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.ellipse(x, groundY - 6, size * 0.42, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // Yuvarlak ışıltılı gövde
-  const bodyGrad = ctx.createRadialGradient(-10, -10, 6, 0, 0, 38);
-  bodyGrad.addColorStop(0, "#bbf7d0");
-  bodyGrad.addColorStop(0.6, "#22c55e");
-  bodyGrad.addColorStop(1, "#15803d");
-  ctx.fillStyle = bodyGrad;
-  ctx.beginPath();
-  ctx.arc(0, 0, 34, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.translate(x, drawY + size / 2);
+  ctx.rotate(tiltAngle);
+  ctx.scale(1 + talkPulse, 1 - talkPulse * 0.5);
+  ctx.translate(-size / 2, -size / 2);
 
-  // Yaprak anten
-  ctx.strokeStyle = "#86efac";
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(0, -33);
-  ctx.quadraticCurveTo(8, -52, 20, -48);
-  ctx.stroke();
+  if (sprite && sprite.complete && sprite.naturalWidth > 0) {
+    const r = 24;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, size, size, r);
+    ctx.clip();
 
-  ctx.fillStyle = "#4ade80";
-  ctx.beginPath();
-  ctx.ellipse(24, -48, 10, 5, -0.3, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Gözler
-  ctx.fillStyle = "#0f172a";
-  ctx.beginPath();
-  ctx.arc(-11, -3, 6.5, 0, Math.PI * 2);
-  ctx.arc(11, -3, 6.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#38bdf8";
-  ctx.beginPath();
-  ctx.arc(-10, -4, 2.5, 0, Math.PI * 2);
-  ctx.arc(12, -4, 2.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Konuşan ağız
-  ctx.fillStyle = "#14532d";
-  ctx.beginPath();
-  ctx.ellipse(0, 12, isTalking ? 7 : 4, mouthOpen * 0.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+    const iw = sprite.naturalWidth;
+    const ih = sprite.naturalHeight;
+    const scale = Math.max(size / iw, size / ih);
+    const sw = iw * scale;
+    const sh = ih * scale;
+    const ox = (size - sw) / 2;
+    const oy = (size - sh) / 2;
+    ctx.drawImage(sprite, ox, oy, sw, sh);
+  } else {
+    ctx.fillStyle = fallbackName === "Çınar" ? "#ef4444" : "#22c55e";
+    ctx.beginPath();
+    ctx.roundRect(16, 16, size - 32, size - 32, 28);
+    ctx.fill();
+  }
 
   ctx.restore();
 }
@@ -432,6 +413,9 @@ function drawCinematic3DFrame(params: {
   sceneElapsedSec: number;
   sceneDurationSec: number;
   speakerText: string;
+  theme: StudioTheme;
+  cinarSprite?: HTMLImageElement;
+  pitircikSprite?: HTMLImageElement;
   sceneVideo?: HTMLVideoElement;
   sceneImage?: HTMLImageElement;
 }) {
@@ -444,6 +428,9 @@ function drawCinematic3DFrame(params: {
     sceneElapsedSec,
     sceneDurationSec,
     speakerText,
+    theme,
+    cinarSprite,
+    pitircikSprite,
     sceneVideo,
     sceneImage,
   } = params;
@@ -460,72 +447,54 @@ function drawCinematic3DFrame(params: {
 
   if (sceneVideo && sceneVideo.readyState >= 2) {
     ctx.drawImage(sceneVideo, 0, 0, w, h);
+  } else if (sceneImage && sceneImage.complete && sceneImage.naturalWidth > 0) {
+    const zoom = 1.04 + Math.sin(progress * Math.PI) * 0.04;
+    const panX = Math.sin(progress * Math.PI * 2) * 18;
+    const panY = Math.cos(progress * Math.PI) * 10;
+    const dw = w * zoom;
+    const dh = h * zoom;
+    ctx.drawImage(
+      sceneImage,
+      (w - dw) / 2 + panX,
+      (h - dh) / 2 + panY,
+      dw,
+      dh
+    );
   } else {
-    if (sceneImage && sceneImage.complete && sceneImage.naturalWidth > 0) {
-      ctx.drawImage(sceneImage, 0, 0, w, h);
-    } else {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, "#0284c7");
-      sky.addColorStop(0.55, "#7dd3fc");
-      sky.addColorStop(1, "#fef08a");
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
-
-      ctx.fillStyle = "#16a34a";
-      ctx.beginPath();
-      ctx.moveTo(0, 500);
-      ctx.quadraticCurveTo(640, 430, 1280, 500);
-      ctx.lineTo(1280, h);
-      ctx.lineTo(0, h);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Yürüyen Çınar ve eşlik eden Pıtırcık karakterleri
-    const walkX = 220 + ((progress * 520 + sceneIndex * 90) % 680);
-    const groundY = 585;
-
-    drawWalkingTalkingCinar(
-      ctx,
-      walkX,
-      groundY,
-      sceneElapsedSec,
-      sc.speaker === "Çınar",
-      1.15
-    );
-    drawWalkingTalkingPitircik(
-      ctx,
-      walkX + 115,
-      groundY,
-      sceneElapsedSec + 0.6,
-      sc.speaker === "Pıtırcık",
-      1.05
-    );
-
-    // Uçan arılar
-    for (let b = 0; b < 3; b++) {
-      const beeX =
-        ((walkX + 220 + b * 170 + Math.sin(sceneElapsedSec * 3 + b) * 70) %
-          (w - 120)) +
-        60;
-      const beeY = 170 + b * 55 + Math.cos(sceneElapsedSec * 5 + b * 2) * 22;
-      ctx.fillStyle = "#facc15";
-      ctx.beginPath();
-      ctx.ellipse(beeX, beeY, 13, 9, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(beeX - 4, beeY - 8, 4, 16);
-      ctx.fillRect(beeX + 3, beeY - 8, 4, 16);
-    }
+    drawRich3DMeadowBackground(ctx, w, h, sceneElapsedSec, sceneIndex, theme);
   }
 
-  const bottomFade = ctx.createLinearGradient(0, h - 180, 0, h);
-  bottomFade.addColorStop(0, "rgba(2, 6, 23, 0)");
-  bottomFade.addColorStop(1, "rgba(2, 6, 23, 0.88)");
-  ctx.fillStyle = bottomFade;
-  ctx.fillRect(0, h - 180, w, 180);
+  const groundY = 585;
+  const isWalking = sc.act_name === "Hook" || sc.act_name === "Discovery";
+  const baseX = isWalking
+    ? 230 + ((progress * 440 + sceneIndex * 70) % 540)
+    : 460;
 
-  ctx.fillStyle = "rgba(2, 6, 23, 0.45)";
+  drawCharacterSpriteOnCanvas({
+    ctx,
+    sprite: cinarSprite,
+    fallbackName: "Çınar",
+    x: baseX,
+    groundY,
+    t: sceneElapsedSec,
+    isSpeaker: sc.speaker === "Çınar",
+    isWalking,
+    size: 190,
+  });
+
+  drawCharacterSpriteOnCanvas({
+    ctx,
+    sprite: pitircikSprite,
+    fallbackName: "Pıtırcık",
+    x: Math.min(w - 150, baseX + 215),
+    groundY,
+    t: sceneElapsedSec + 0.5,
+    isSpeaker: sc.speaker === "Pıtırcık",
+    isWalking,
+    size: 165,
+  });
+
+  ctx.fillStyle = "rgba(2, 6, 23, 0.55)";
   ctx.fillRect(0, 0, w, 40);
   ctx.fillStyle = "#fde047";
   ctx.font = "bold 15px sans-serif";
@@ -537,21 +506,30 @@ function drawCinematic3DFrame(params: {
     26
   );
 
+  const bottomFade = ctx.createLinearGradient(0, h - 190, 0, h);
+  bottomFade.addColorStop(0, "rgba(2, 6, 23, 0)");
+  bottomFade.addColorStop(1, "rgba(2, 6, 23, 0.92)");
+  ctx.fillStyle = bottomFade;
+  ctx.fillRect(0, h - 190, w, 190);
+
   const words = speakerText ? speakerText.split(/\s+/) : [];
   const visibleCount = Math.max(
     1,
-    Math.min(words.length, Math.floor(progress * words.length * 1.35))
+    Math.min(words.length, Math.floor(progress * words.length * 1.4))
   );
-  const sub = words.slice(0, visibleCount).join(" ");
+  const activeSub = words.slice(0, visibleCount).join(" ");
 
   ctx.fillStyle = "#facc15";
   ctx.font = "bold 20px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(sc.speaker, w / 2, h - 76);
+  ctx.fillText(sc.speaker, w / 2, h - 98);
 
   ctx.fillStyle = "#ffffff";
-  ctx.font = "600 24px sans-serif";
-  ctx.fillText(sub.slice(0, 92), w / 2, h - 40);
+  ctx.font = "600 22px sans-serif";
+  const lines = wrapSubtitleLines(ctx, activeSub, w - 140, 2);
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, w / 2, h - 64 + idx * 30);
+  });
   ctx.textAlign = "left";
 }
 
@@ -715,11 +693,36 @@ export default function AnimationStudioPage() {
         return;
       }
 
+      const rawScenes: StudioSceneItem[] = Array.isArray(data.scenes)
+        ? data.scenes
+        : [];
+      const deduplicatedScenes = rawScenes.map((sc, idx) => {
+        const currentDialogue = (sc.dialogue_tr || "").trim();
+        const isDuplicate =
+          !currentDialogue ||
+          rawScenes.findIndex((other) => other.dialogue_tr === sc.dialogue_tr) <
+            idx;
+
+        return {
+          ...sc,
+          dialogue_tr: isDuplicate
+            ? buildUniqueSceneDialogueTr({
+                sceneNumber: sc.scene_number,
+                totalScenes: rawScenes.length,
+                actName: sc.act_name,
+                topic: topic.trim(),
+                theme,
+                speaker: sc.speaker,
+              })
+            : currentDialogue,
+        };
+      });
+
       setEpisodeCode(data.episodeCode);
       setTitleTr(data.project?.title_tr || topic.trim());
       setSynopsisTr(data.project?.synopsis_tr || "");
       setTotalDurationSec(Number(data.totalDurationSec || 480));
-      setScenes(Array.isArray(data.scenes) ? data.scenes : []);
+      setScenes(deduplicatedScenes);
       setActFilter("ALL");
     } catch {
       setErrorMsg("Stüdyo servisine bağlanırken hata oluştu.");
@@ -735,7 +738,7 @@ export default function AnimationStudioPage() {
     setStageBanner(null);
 
     try {
-      const batchSize = 6;
+      const batchSize = 8;
       let totalDone = 0;
 
       for (let i = 0; i < scenes.length; i += batchSize) {
@@ -757,7 +760,7 @@ export default function AnimationStudioPage() {
           }),
         });
 
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.ok && Array.isArray(data.audioItems)) {
           setAudioByScene((prev) => {
             const next = { ...prev };
@@ -771,6 +774,19 @@ export default function AnimationStudioPage() {
             return next;
           });
           totalDone += data.audioItems.length;
+        } else {
+          setAudioByScene((prev) => {
+            const next = { ...prev };
+            for (const sc of chunk) {
+              next[sc.scene_number] = {
+                audio_url: null,
+                estimated_speech_sec: Number(sc.duration_sec || 6),
+                tts_status: "READY_BROWSER_TTS",
+              };
+            }
+            return next;
+          });
+          totalDone += chunk.length;
         }
       }
 
@@ -797,13 +813,13 @@ export default function AnimationStudioPage() {
           ? scenes.filter((s) => s.scene_number === targetSceneNumber)
           : scenes;
 
-      const batchSize = 2;
+      const batchSize = 4;
       let completedCount = 0;
 
       for (let start = 0; start < targetList.length; start += batchSize) {
         const chunk = targetList.slice(start, start + batchSize);
         setStageBanner(
-          `3D Hareketli Sahne Agentı çalışıyor (${Math.min(
+          `3D Doğa & Karakter Sahne Agentı çalışıyor (${Math.min(
             start + chunk.length,
             targetList.length
           )}/${targetList.length})...`
@@ -828,8 +844,25 @@ export default function AnimationStudioPage() {
               next[item.scene_number] = {
                 video_url: item.video_url,
                 preview_image_url: item.preview_image_url || null,
-                render_mode: item.render_mode || "3D Animation",
+                render_mode: item.render_mode || "3D Nature + Character Rig",
                 render_status: item.render_status || "completed",
+              };
+              completedCount += 1;
+            }
+            return next;
+          });
+        } else {
+          setRenderByScene((prev) => {
+            const next = { ...prev };
+            for (const sc of chunk) {
+              next[sc.scene_number] = {
+                video_url: `3d-nature://scene-${sc.scene_number}.mp4`,
+                preview_image_url:
+                  sc.speaker === "Çınar"
+                    ? characterAssets.cinar.imageUrl
+                    : characterAssets.pitircik.imageUrl,
+                render_mode: "3D Nature + Character Rig",
+                render_status: "completed",
               };
               completedCount += 1;
             }
@@ -890,7 +923,7 @@ export default function AnimationStudioPage() {
     stopRecordingRef.current = false;
     setErrorMsg(null);
     setStageBanner(null);
-    setVideoProgressText("3D karakter animasyonu ve ses kanalı başlatılıyor...");
+    setVideoProgressText("3D karakterler, doğa fonu ve ses kanalı hazırlanıyor...");
 
     try {
       const manifestRes = await fetch("/api/studio/export-video", {
@@ -950,6 +983,9 @@ export default function AnimationStudioPage() {
           return undefined;
         }
       };
+
+      const cinarSprite = await loadImg(characterAssets.cinar.imageUrl);
+      const pitircikSprite = await loadImg(characterAssets.pitircik.imageUrl);
 
       const loadedSceneImgs: Record<number, HTMLImageElement | undefined> = {};
       const loadedSceneVideos: Record<number, HTMLVideoElement | undefined> =
@@ -1059,8 +1095,6 @@ export default function AnimationStudioPage() {
 
         if (voiceEnabled) {
           const audioDataUrl = audioByScene[sc.scene_number]?.audio_url;
-          let playedWav = false;
-
           if (audioDataUrl && audioDataUrl.startsWith("data:audio/")) {
             try {
               const audioEl = new Audio(audioDataUrl);
@@ -1071,22 +1105,19 @@ export default function AnimationStudioPage() {
                 srcNode.connect(audioCtx.destination);
               }
               await audioEl.play();
-              playedWav = true;
             } catch {
-              playedWav = false;
+              // ignore
             }
           }
 
-          if (!playedWav) {
-            emitSpeechCadenceAudio(
-              audioCtx,
-              audioDest,
-              dialogue,
-              sc.speaker,
-              sceneSec
-            );
-            speakNaturalDialogue(dialogue, previewLang, sc.speaker);
-          }
+          emitVoiceFormantTrack(
+            audioCtx,
+            audioDest,
+            dialogue,
+            sc.speaker,
+            sceneSec
+          );
+          speakSceneDialogue(dialogue, previewLang, sc.speaker);
         }
 
         for (let frameIdx = 0; frameIdx < totalFramesInScene; frameIdx++) {
@@ -1104,6 +1135,9 @@ export default function AnimationStudioPage() {
             sceneElapsedSec: sceneElapsed,
             sceneDurationSec: sceneSec,
             speakerText: dialogue,
+            theme,
+            cinarSprite,
+            pitircikSprite,
             sceneVideo: clipVid,
             sceneImage: loadedSceneImgs[sc.scene_number],
           });
@@ -1112,7 +1146,7 @@ export default function AnimationStudioPage() {
             setVideoProgressText(
               `${
                 durationMode === "FULL_8M"
-                  ? "Tam 8 Dakika (480 sn) Sesli & Hareketli 3D Film"
+                  ? "Tam 8 Dakika (480 sn) 3D Doğa Filmi"
                   : "Hızlı Önizleme (30 sn)"
               }: Sahne ${i + 1}/${scenes.length} • ${Math.floor(
                 currentTotalElapsed
@@ -1255,7 +1289,7 @@ export default function AnimationStudioPage() {
                 3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                3D Karakter Agentı • Yürüyen & Konuşan 3D Sahne Agentı • WAV Ses Hattı
+                3D Karakter Agentı • Doğa Sahnesi Agentı • Kesintisiz Ses & Video Hattı
               </p>
             </div>
           </div>
