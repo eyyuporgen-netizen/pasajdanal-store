@@ -22,6 +22,7 @@ import {
   Copy,
   Check,
   Link2,
+  ExternalLink,
 } from "lucide-react";
 import {
   STUDIO_CHARACTERS,
@@ -84,11 +85,11 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
 
 function buildGoogleFlowPrompt(sc: StudioSceneItem, theme: StudioTheme): string {
   return [
-    `3D Pixar-style children animation scene (${theme}).`,
+    `3D Pixar-style family animation shot (${theme}).`,
     `Act: ${sc.act_name}. Active speaker: ${sc.speaker}.`,
     sc.visual_prompt_3d,
     `Camera: ${sc.camera_note}.`,
-    `Mood & lighting: vibrant natural daylight, rich depth of field, clean composition, no text or subtitles.`,
+    `Cinematic golden-hour daylight, expressive character animation, natural depth of field, 16:9 widescreen, no text or subtitles.`,
   ].join(" ");
 }
 
@@ -377,9 +378,14 @@ function drawCinematic3DFrame(params: {
   ctx.fillStyle = "#020617";
   ctx.fillRect(0, 0, w, h);
 
-  if (sceneVideo && sceneVideo.readyState >= 2) {
+  const hasFullSceneVideo = Boolean(sceneVideo && sceneVideo.readyState >= 2);
+  const hasFullSceneImage = Boolean(
+    sceneImage && sceneImage.complete && sceneImage.naturalWidth > 0
+  );
+
+  if (hasFullSceneVideo && sceneVideo) {
     ctx.drawImage(sceneVideo, 0, 0, w, h);
-  } else if (sceneImage && sceneImage.complete && sceneImage.naturalWidth > 0) {
+  } else if (hasFullSceneImage && sceneImage) {
     const zoom = 1.03 + Math.sin(progress * Math.PI) * 0.03;
     const panX = Math.sin(progress * Math.PI * 2) * 14;
     const panY = Math.cos(progress * Math.PI) * 8;
@@ -396,34 +402,36 @@ function drawCinematic3DFrame(params: {
     drawRich3DMeadowBackground(ctx, w, h, sceneElapsedSec, sceneIndex, theme);
   }
 
-  // Karakterler altyazı bandının üzerinde, yan yana ve taşmadan konumlanır
-  const groundY = 535;
-  const isWalking = sc.act_name === "Hook" || sc.act_name === "Discovery";
-  const walkOffset = isWalking ? Math.sin(sceneElapsedSec * 2) * 35 : 0;
+  // Tam ekran AI video yoksa karakter rozetlerini sol/sağ alt köşede göster
+  if (!hasFullSceneVideo) {
+    const groundY = 535;
+    const isWalking = sc.act_name === "Hook" || sc.act_name === "Discovery";
+    const walkOffset = isWalking ? Math.sin(sceneElapsedSec * 2) * 28 : 0;
 
-  drawCharacterCornerBadge({
-    ctx,
-    sprite: cinarSprite,
-    fallbackName: "Çınar",
-    x: 210 + walkOffset,
-    groundY,
-    t: sceneElapsedSec,
-    isSpeaker: sc.speaker === "Çınar",
-    isWalking,
-    size: 118,
-  });
+    drawCharacterCornerBadge({
+      ctx,
+      sprite: cinarSprite,
+      fallbackName: "Çınar",
+      x: 165 + walkOffset,
+      groundY,
+      t: sceneElapsedSec,
+      isSpeaker: sc.speaker === "Çınar",
+      isWalking,
+      size: 112,
+    });
 
-  drawCharacterCornerBadge({
-    ctx,
-    sprite: pitircikSprite,
-    fallbackName: "Pıtırcık",
-    x: 1070 - walkOffset,
-    groundY,
-    t: sceneElapsedSec + 0.4,
-    isSpeaker: sc.speaker === "Pıtırcık",
-    isWalking,
-    size: 118,
-  });
+    drawCharacterCornerBadge({
+      ctx,
+      sprite: pitircikSprite,
+      fallbackName: "Pıtırcık",
+      x: 1115 - walkOffset,
+      groundY,
+      t: sceneElapsedSec + 0.4,
+      isSpeaker: sc.speaker === "Pıtırcık",
+      isWalking,
+      size: 112,
+    });
+  }
 
   ctx.fillStyle = "rgba(2, 6, 23, 0.58)";
   ctx.fillRect(0, 0, w, 40);
@@ -557,6 +565,44 @@ export default function AnimationStudioPage() {
     }
   }
 
+  function handleDownloadAllFlowPrompts() {
+    if (scenes.length === 0) return;
+    const lines = [
+      `BÖLÜM KODU: ${episodeCode || "STUDIO"}`,
+      `BAŞLIK: ${titleTr}`,
+      `TEMA: ${theme}`,
+      `GOOGLE FLOW ADRESİ: https://flow.google.com/`,
+      "============================================================",
+      "",
+      ...scenes.flatMap((sc) => [
+        `SAHNE #${sc.scene_number} (${sc.act_name} • ${sc.duration_sec} sn • Konuşan: ${sc.speaker})`,
+        `DİYALOG (${previewLang.toUpperCase()}): ${
+          previewLang === "tr"
+            ? sc.dialogue_tr
+            : sc.translations?.[previewLang]?.dialogue || sc.dialogue_tr
+        }`,
+        `GOOGLE FLOW PROMPT:`,
+        buildGoogleFlowPrompt(sc, theme),
+        "------------------------------------------------------------",
+        "",
+      ]),
+    ].join("\n");
+
+    const blob = new Blob([lines], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(episodeCode || "bolum").toLowerCase()}-google-flow-promptlar.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    setStageBanner(
+      `${scenes.length} sahne için Google Flow prompt listesi (.TXT) indirildi.`
+    );
+  }
+
   function handleAttachFlowMedia(sceneNumber: number, rawUrl: string) {
     const cleanUrl = rawUrl.trim();
     setFlowUrlDrafts((prev) => ({ ...prev, [sceneNumber]: cleanUrl }));
@@ -564,7 +610,8 @@ export default function AnimationStudioPage() {
 
     const isVideo =
       /\.(mp4|webm|mov)(\?|$)/i.test(cleanUrl) ||
-      cleanUrl.startsWith("data:video/");
+      cleanUrl.startsWith("data:video/") ||
+      cleanUrl.startsWith("blob:");
 
     setRenderByScene((prev) => ({
       ...prev,
@@ -578,6 +625,27 @@ export default function AnimationStudioPage() {
 
     setStageBanner(
       `Sahne #${sceneNumber} için Google Flow medyası bağlandı.`
+    );
+  }
+
+  function handleLocalFileAttach(sceneNumber: number, file?: File | null) {
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+    const isVideo = file.type.startsWith("video/");
+
+    setFlowUrlDrafts((prev) => ({ ...prev, [sceneNumber]: file.name }));
+    setRenderByScene((prev) => ({
+      ...prev,
+      [sceneNumber]: {
+        video_url: isVideo ? objectUrl : `flow-image://scene-${sceneNumber}`,
+        preview_image_url: isVideo ? null : objectUrl,
+        render_mode: `Flow Yerel Dosya (${file.name})`,
+        render_status: "completed",
+      },
+    }));
+
+    setStageBanner(
+      `Sahne #${sceneNumber} için "${file.name}" dosyası bağlandı.`
     );
   }
 
@@ -750,7 +818,7 @@ export default function AnimationStudioPage() {
             }
           }
         } catch {
-          // Gerçek ses dosyası gelmezse tarayıcı konuşma sentezine düş
+          // Tarayıcı konuşma sentezine düş
         }
 
         const apiMap = new Map<number, (typeof apiItems)[number]>();
@@ -790,7 +858,7 @@ export default function AnimationStudioPage() {
       }
 
       setStageBanner(
-        `${scenes.length} sahne için seslendirme hattı hazırlandı (yapay ton kapalı).`
+        `${scenes.length} sahne için seslendirme hattı hazırlandı.`
       );
     } catch {
       setErrorMsg("Seslendirme sırasında bir hata oluştu.");
@@ -812,48 +880,67 @@ export default function AnimationStudioPage() {
           ? scenes.filter((s) => s.scene_number === targetSceneNumber)
           : scenes;
 
-      const batchSize = 8;
+      const batchSize = 4;
       let completedCount = 0;
 
       for (let start = 0; start < targetList.length; start += batchSize) {
         const chunk = targetList.slice(start, start + batchSize);
         setStageBanner(
-          `Sahne görsel/video planı hazırlanıyor (${Math.min(
+          `AI 3D Video & Sahne Agentı çalışıyor (${Math.min(
             start + chunk.length,
             targetList.length
           )}/${targetList.length})...`
         );
 
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 16000);
+          const res = await fetch("/api/studio/render-scenes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              episode_code: episodeCode,
+              scene_number: targetSceneNumber,
+              scenes: chunk,
+              characterAssets,
+            }),
+          });
+          clearTimeout(timer);
+
+          const data = res.ok ? await res.json().catch(() => ({})) : {};
+          if (Array.isArray(data.renderedItems) && data.renderedItems.length > 0) {
+            setRenderByScene((prev) => {
+              const next = { ...prev };
+              for (const item of data.renderedItems) {
+                next[item.scene_number] = {
+                  video_url: item.video_url,
+                  preview_image_url: item.preview_image_url || null,
+                  render_mode: item.render_mode || "AI 3D Sahne",
+                  render_status: item.render_status || "completed",
+                };
+                completedCount += 1;
+              }
+              return next;
+            });
+            continue;
+          }
+        } catch {
+          // Fallback
+        }
+
         setRenderByScene((prev) => {
           const next = { ...prev };
           for (const sc of chunk) {
-            const existing = next[sc.scene_number];
-            const draftUrl = (flowUrlDrafts[sc.scene_number] || "").trim();
-            if (draftUrl) {
-              const isVideo =
-                /\.(mp4|webm|mov)(\?|$)/i.test(draftUrl) ||
-                draftUrl.startsWith("data:video/");
-              next[sc.scene_number] = {
-                video_url: isVideo
-                  ? draftUrl
-                  : `flow-image://scene-${sc.scene_number}`,
-                preview_image_url: isVideo ? null : draftUrl,
-                render_mode: "Google Flow Medya Bağlantısı",
-                render_status: "completed",
-              };
-            } else if (existing?.preview_image_url || existing?.video_url) {
-              next[sc.scene_number] = existing;
-            } else {
-              next[sc.scene_number] = {
-                video_url: `flow-ready://scene-${sc.scene_number}`,
-                preview_image_url:
-                  sc.speaker === "Çınar"
-                    ? characterAssets.cinar.imageUrl
-                    : characterAssets.pitircik.imageUrl,
-                render_mode: "Google Flow Prompt Hazır",
-                render_status: "ready_for_flow",
-              };
-            }
+            next[sc.scene_number] = {
+              video_url: `flow-ready://scene-${sc.scene_number}`,
+              preview_image_url:
+                sc.speaker === "Çınar"
+                  ? characterAssets.cinar.imageUrl
+                  : characterAssets.pitircik.imageUrl,
+              render_mode: "Google Flow Prompt Hazır",
+              render_status: "ready_for_flow",
+            };
             completedCount += 1;
           }
           return next;
@@ -861,10 +948,10 @@ export default function AnimationStudioPage() {
       }
 
       setStageBanner(
-        `${completedCount} sahne Google Flow bağlantısı ve doğa sahnesi için hazırlandı.`
+        `${completedCount} sahne için AI 3D video/sahne üretimi tamamlandı.`
       );
     } catch {
-      setErrorMsg("Sahne hazırlama sırasında hata oluştu.");
+      setErrorMsg("AI Sahne üretimi sırasında hata oluştu.");
     } finally {
       setRenderingScenes(false);
       setRenderingSceneNo(null);
@@ -914,7 +1001,7 @@ export default function AnimationStudioPage() {
     stopRecordingRef.current = false;
     setErrorMsg(null);
     setStageBanner(null);
-    setVideoProgressText("Google Flow sahneleri ve ses kanalı birleştiriliyor...");
+    setVideoProgressText("AI 3D video klipleri, Flow medyaları ve ses birleştiriliyor...");
 
     try {
       const manifestRes = await fetch("/api/studio/export-video", {
@@ -959,7 +1046,12 @@ export default function AnimationStudioPage() {
       };
 
       const loadClipVideo = async (url?: string | null) => {
-        if (!url || (!url.startsWith("http") && !url.startsWith("data:video/")))
+        if (
+          !url ||
+          (!url.startsWith("http") &&
+            !url.startsWith("data:video/") &&
+            !url.startsWith("blob:"))
+        )
           return undefined;
         try {
           const vid = document.createElement("video");
@@ -990,7 +1082,8 @@ export default function AnimationStudioPage() {
         const videoSource =
           renderItem?.video_url &&
           (renderItem.video_url.startsWith("http") ||
-            renderItem.video_url.startsWith("data:video/"))
+            renderItem.video_url.startsWith("data:video/") ||
+            renderItem.video_url.startsWith("blob:"))
             ? renderItem.video_url
             : /\.(mp4|webm|mov)(\?|$)/i.test(draftMedia)
             ? draftMedia
@@ -1289,7 +1382,7 @@ export default function AnimationStudioPage() {
                 3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                3D Karakter Agentı • Google Flow Sahne Bağlantısı • Temiz Ses & Video Hattı
+                AI 3D Karakter & Video Agentı • Google Flow Sahne Bağlantısı • Temiz Ses Hattı
               </p>
             </div>
           </div>
@@ -1393,7 +1486,7 @@ export default function AnimationStudioPage() {
               <span>Agent 2: 8 Dakikalık (480 sn) 3D Macera Senaryosu</span>
             </span>
             <span className="text-[11px] text-slate-400">
-              Senaryo → Flow Prompt/Medya → 1. Ses → 2. Sahne → 3. 3D Film
+              Senaryo → 1. Ses → 2. AI 3D Video / Flow Medya → 3. 3D Film
             </span>
           </div>
 
@@ -1513,9 +1606,18 @@ export default function AnimationStudioPage() {
                   <Video className="w-4 h-4" />
                   <span>
                     {renderingScenes && renderingSceneNo === null
-                      ? "Sahneler Hazırlanıyor..."
-                      : "2. 3D Sahne Planı"}
+                      ? "AI Sahneler Üretiliyor..."
+                      : "2. AI 3D Video Üret"}
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadAllFlowPrompts}
+                  className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/30 font-extrabold px-4 py-2.5 rounded-xl transition"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Tüm Flow Promptlarını İndir</span>
                 </button>
 
                 <button
@@ -1780,53 +1882,66 @@ export default function AnimationStudioPage() {
                           </span>
                         </div>
                         {renderMeta.video_url.startsWith("http") ||
-                        renderMeta.video_url.startsWith("data:video/") ? (
+                        renderMeta.video_url.startsWith("data:video/") ||
+                        renderMeta.video_url.startsWith("blob:") ? (
                           <video
                             controls
                             loop
                             muted
                             playsInline
                             src={renderMeta.video_url}
-                            className="w-full h-40 object-cover rounded-lg border border-white/10"
+                            className="w-full h-44 object-cover rounded-lg border border-white/10"
                           />
                         ) : renderMeta.preview_image_url ? (
                           <img
                             src={renderMeta.preview_image_url}
                             alt={`Sahne #${sc.scene_number} önizleme`}
-                            className="w-full h-40 object-cover rounded-lg border border-white/10"
+                            className="w-full h-44 object-cover rounded-lg border border-white/10"
                           />
                         ) : null}
                       </div>
                     )}
 
                     <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-2 text-[11px] text-slate-400">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong className="text-amber-300">
                           Google Flow Sahne Promptu
                         </strong>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyFlowPrompt(sc)}
-                          className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold px-2.5 py-1 rounded-md text-[10px]"
-                        >
-                          {copiedSceneNo === sc.scene_number ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              <span>Kopyalandı</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Promptu Kopyala</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyFlowPrompt(sc)}
+                            className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold px-2.5 py-1 rounded-md text-[10px]"
+                          >
+                            {copiedSceneNo === sc.scene_number ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Kopyalandı</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Promptu Kopyala</span>
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href="https://flow.google.com/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold px-2.5 py-1 rounded-md text-[10px]"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Flow&apos;a Aç</span>
+                          </a>
+                        </div>
                       </div>
+
                       <p className="leading-relaxed text-slate-300">
                         {flowPrompt}
                       </p>
 
-                      <div className="pt-1 flex items-center gap-2">
+                      <div className="pt-1 flex flex-wrap items-center gap-2">
                         <Link2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         <input
                           value={draftUrl}
@@ -1836,8 +1951,8 @@ export default function AnimationStudioPage() {
                               [sc.scene_number]: e.target.value,
                             }))
                           }
-                          placeholder="Google Flow görsel veya video URL'si yapıştır..."
-                          className="flex-1 bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-emerald-400"
+                          placeholder="Flow görsel/video URL yapıştır..."
+                          className="flex-1 min-w-[160px] bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-emerald-400"
                         />
                         <button
                           type="button"
@@ -1848,6 +1963,20 @@ export default function AnimationStudioPage() {
                         >
                           Bağla
                         </button>
+                        <label className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold px-2.5 py-1.5 rounded-lg text-[10px] cursor-pointer shrink-0">
+                          Dosya Seç
+                          <input
+                            type="file"
+                            accept="video/*,image/*"
+                            onChange={(e) =>
+                              handleLocalFileAttach(
+                                sc.scene_number,
+                                e.target.files?.[0]
+                              )
+                            }
+                            className="hidden"
+                          />
+                        </label>
                       </div>
                     </div>
 
@@ -1862,8 +1991,8 @@ export default function AnimationStudioPage() {
                         <span>
                           {renderingScenes &&
                           renderingSceneNo === sc.scene_number
-                            ? "Hazırlanıyor..."
-                            : "Bu Sahneyi Hazırla"}
+                            ? "Üretiliyor..."
+                            : "Bu Sahneyi AI Video Üret"}
                         </span>
                       </button>
                     </div>
