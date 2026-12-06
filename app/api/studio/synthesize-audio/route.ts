@@ -1,5 +1,32 @@
 import { NextResponse } from "next/server";
 
+function pcm16ToWavBase64(pcmBase64: string, sampleRate = 24000): string {
+  const pcmBuffer = Buffer.from(pcmBase64, "base64");
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const dataSize = pcmBuffer.length;
+
+  const wavBuffer = Buffer.alloc(44 + dataSize);
+  wavBuffer.write("RIFF", 0);
+  wavBuffer.writeUInt32LE(36 + dataSize, 4);
+  wavBuffer.write("WAVE", 8);
+  wavBuffer.write("fmt ", 12);
+  wavBuffer.writeUInt32LE(16, 16);
+  wavBuffer.writeUInt16LE(1, 20); // PCM
+  wavBuffer.writeUInt16LE(numChannels, 22);
+  wavBuffer.writeUInt32LE(sampleRate, 24);
+  wavBuffer.writeUInt32LE(byteRate, 28);
+  wavBuffer.writeUInt16LE(blockAlign, 32);
+  wavBuffer.writeUInt16LE(bitsPerSample, 34);
+  wavBuffer.write("data", 36);
+  wavBuffer.writeUInt32LE(dataSize, 40);
+  pcmBuffer.copy(wavBuffer, 44);
+
+  return wavBuffer.toString("base64");
+}
+
 export async function POST(req: Request) {
   try {
     const { language = "tr", scenes } = await req.json();
@@ -23,8 +50,8 @@ export async function POST(req: Request) {
       const voiceName = sc.speaker === "Çınar" ? "Puck" : "Leda";
       const prompt =
         sc.speaker === "Çınar"
-          ? `8 yaşında meraklı ve enerjik bir erkek çocuk sesiyle, doğal ve canlı bir tonda seslendir: "${text}"`
-          : `Sevimli, neşeli ve arkadaş canlısı küçük bir çizgi film karakteri sesiyle seslendir: "${text}"`;
+          ? `8 yaşında meraklı, enerjik ve çocuklarla sohbet eden bir erkek çocuk sesiyle net ve canlı şekilde seslendir: "${text}"`
+          : `Neşeli, sevimli ve arkadaş canlısı bir 3D animasyon karakteri sesiyle canlı şekilde seslendir: "${text}"`;
 
       let audioDataUrl: string | null = null;
 
@@ -40,9 +67,7 @@ export async function POST(req: Request) {
                 responseModalities: ["AUDIO"],
                 speechConfig: {
                   voiceConfig: {
-                    prebuiltVoiceConfig: {
-                      voiceName,
-                    },
+                    prebuiltVoiceConfig: { voiceName },
                   },
                 },
               },
@@ -56,14 +81,21 @@ export async function POST(req: Request) {
           for (const part of parts) {
             const inline = part?.inlineData || part?.inline_data;
             if (inline?.data) {
-              const mime = inline.mimeType || inline.mime_type || "audio/wav";
-              audioDataUrl = `data:${mime};base64,${inline.data}`;
+              const mime = inline.mimeType || inline.mime_type || "audio/L16";
+              if (mime.includes("L16") || mime.includes("pcm")) {
+                const rateMatch = mime.match(/rate=(\d+)/);
+                const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+                const wavB64 = pcm16ToWavBase64(inline.data, sampleRate);
+                audioDataUrl = `data:audio/wav;base64,${wavB64}`;
+              } else {
+                audioDataUrl = `data:${mime};base64,${inline.data}`;
+              }
               break;
             }
           }
         }
       } catch {
-        // TTS çağrısı başarısız olursa istemci tarafı ses motoru devreye girer
+        // fallback to client audio
       }
 
       const wordCount = String(text || "").trim().split(/\s+/).length;
@@ -71,7 +103,7 @@ export async function POST(req: Request) {
         scene_number: sc.scene_number,
         audio_url: audioDataUrl,
         estimated_speech_sec: Number(Math.max(2.5, wordCount * 0.42).toFixed(1)),
-        tts_status: audioDataUrl ? "READY_GEMINI_TTS" : "READY_BROWSER_TTS",
+        tts_status: audioDataUrl ? "READY_WAV_TTS" : "READY_BROWSER_TTS",
       });
     }
 
