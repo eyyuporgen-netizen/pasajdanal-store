@@ -1,132 +1,75 @@
-import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import {
-  runEpisodeOrchestratorAgent,
-  StudioLang,
-  StudioTheme,
-} from "@/lib/studio-agents";
+import { NextResponse } from "next/server";
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co",
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    "placeholder-key",
-  { auth: { persistSession: false } }
-);
+interface GenerateScriptBody {
+  topic: string;
+  durationSec: number;
+  characterFlowUrl?: string;
+}
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
-    const body = await req.json();
-
-    const theme: StudioTheme = body?.theme || "Doğa & Hayvanlar";
-    const topic: string = String(body?.topic || "").trim();
-    const ageGroup: string = String(body?.ageGroup || body?.age_group || "6-9");
-    const requestedDuration = Number(
-      body?.targetDurationSec ?? body?.target_duration_sec ?? 480
-    );
-    const targetDurationSec = Number.isFinite(requestedDuration)
-      ? Math.max(60, Math.min(900, Math.round(requestedDuration)))
-      : 480;
-
-    const rawLangs: unknown[] = Array.isArray(body?.targetLanguages)
-      ? body.targetLanguages
-      : Array.isArray(body?.target_languages)
-      ? body.target_languages
-      : ["tr", "en", "de", "ar"];
-
-    const validLangs: StudioLang[] = ["tr", "en", "de", "ar"];
-    const targetLanguages: StudioLang[] = Array.from(
-      new Set<StudioLang>([
-        "tr",
-        ...rawLangs.filter((l): l is StudioLang =>
-          validLangs.includes(l as StudioLang)
-        ),
-      ])
-    );
+    const body: GenerateScriptBody = await req.json();
+    const topic = (body.topic || "").trim();
+    const durationSec = Math.max(15, Math.min(3600, Number(body.durationSec || 60)));
+    const characterFlowUrl = (body.characterFlowUrl || "").trim();
 
     if (!topic) {
       return NextResponse.json(
-        { error: "Lütfen bir bölüm konusu girin." },
+        { error: "Lütfen önce bir video konusu girin." },
         { status: 400 }
       );
     }
 
-    const rawResult = await runEpisodeOrchestratorAgent({
-      theme,
-      topic,
-      age_group: ageGroup,
-      target_duration_sec: targetDurationSec,
-      target_languages: targetLanguages,
+    const avgSceneSec = durationSec <= 90 ? 10 : 15;
+    const sceneCount = Math.max(3, Math.min(48, Math.round(durationSec / avgSceneSec)));
+    const baseSec = Math.floor(durationSec / sceneCount);
+    const remainder = durationSec - baseSec * sceneCount;
+
+    const stages = ["Giriş", "Gelişme", "Derinleşme", "Örnek & Uygulama", "Özet"];
+
+    const scenes = Array.from({ length: sceneCount }, (_, idx) => {
+      const sceneNumber = idx + 1;
+      const sec = baseSec + (idx < remainder ? 1 : 0);
+      const stage =
+        idx === 0
+          ? "Giriş"
+          : idx === sceneCount - 1
+          ? "Özet"
+          : stages[1 + (idx % 3)];
+
+      const dialogue =
+        idx === 0
+          ? `"${topic}" konusunu ele alıyoruz. Bu ${durationSec} saniyelik bölümde temel noktaları adım adım inceleyeceğiz.`
+          : idx === sceneCount - 1
+          ? `"${topic}" üzerine konuştuğumuz ana noktaları toparlayalım. Şimdi öğrendiklerimizi kendi akışımıza uygulayabiliriz.`
+          : `${stage} adımı (Sahne ${sceneNumber}): "${topic}" başlığında öne çıkan ${idx}. kritik noktayı ve pratik karşılığını net şekilde değerlendiriyoruz.`;
+
+      const charRefNote = characterFlowUrl
+        ? `Consistent lead character from reference (${characterFlowUrl}), `
+        : "Consistent lead character, ";
+
+      const flowVideoPrompt = `${charRefNote}photorealistic cinematic scene for "${topic}", stage: ${stage}, natural movement, expressive speaking posture, smooth camera motion, 16:9 widescreen, no text or subtitles.`;
+
+      return {
+        sceneNumber,
+        stage,
+        durationSec: sec,
+        dialogue,
+        flowVideoPrompt,
+        videoUrl: "",
+      };
     });
 
-    const episodeCode = String(
-      rawResult.episodeCode ||
-        `EP-3D-${Math.floor(100000 + Math.random() * 900000)}`
-    );
-    const titleTr = String(
-      rawResult.titleTr || rawResult.project?.title_tr || topic
-    );
-    const synopsisTr = String(
-      rawResult.synopsisTr ||
-        rawResult.project?.synopsis_tr ||
-        `"${theme}" temasında "${topic}" konusunu işleyen 6-9 yaş 3D animasyon bölümü.`
-    );
-    const finalDurationSec = Number(
-      rawResult.totalDurationSec || targetDurationSec
-    );
-    const scenes = Array.isArray(rawResult.scenes) ? rawResult.scenes : [];
-
-    const youtubeCompliance = rawResult.youtubeCompliance || {
-      madeForKids: true,
-      coppaCompliant: true,
-      privacyStatus: "private",
-    };
-
-    const agentPipeline = Array.isArray(rawResult.agentPipeline)
-      ? rawResult.agentPipeline
-      : [
-          "ScenarioOrchestratorAgent",
-          "UniqueDialogueAgent",
-          "Nature3DEnvironmentAgent",
-          "CoppaComplianceAgent",
-        ];
-
-    try {
-      await supabaseAdmin.from("studio_episodes").upsert(
-        {
-          episode_code: episodeCode,
-          theme,
-          topic,
-          title_tr: titleTr,
-          synopsis_tr: synopsisTr,
-          target_duration_sec: finalDurationSec,
-          made_for_kids: true,
-          coppa_compliant: true,
-          privacy_status: "private",
-          scenes_json: scenes,
-        },
-        { onConflict: "episode_code" }
-      );
-    } catch {
-      // Tablo yoksa sessiz geç
-    }
-
     return NextResponse.json({
-      episodeCode,
-      titleTr,
-      synopsisTr,
-      totalDurationSec: finalDurationSec,
-      youtubeCompliance,
-      agentPipeline,
-      project: {
-        title_tr: titleTr,
-        synopsis_tr: synopsisTr,
-      },
+      topic,
+      durationSec,
+      sceneCount,
+      title: `${topic} — ${durationSec} sn Video İçeriği`,
       scenes,
     });
   } catch (err) {
     return NextResponse.json(
-      { error: "Bölüm senaryosu üretilirken hata oluştu: " + String(err) },
+      { error: "İçerik metni agentı hatası: " + String(err) },
       { status: 500 }
     );
   }
