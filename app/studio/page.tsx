@@ -2,9 +2,8 @@
 
 import React, { useState, useMemo, useRef } from "react";
 import {
-  Sparkles,
   Film,
-  Users,
+  Sparkles,
   Globe,
   ShieldCheck,
   Play,
@@ -18,14 +17,13 @@ import {
   Clapperboard,
   FileText,
   Square,
-  Bot,
   Copy,
   Check,
   Link2,
   ExternalLink,
+  Camera,
 } from "lucide-react";
 import {
-  STUDIO_CHARACTERS,
   StudioLang,
   StudioTheme,
   YoutubePublishResult,
@@ -61,13 +59,6 @@ interface SceneRenderMeta {
   render_status: string;
 }
 
-interface CharacterAgentAsset {
-  characterKey: "cinar" | "pitircik";
-  name: "Çınar" | "Pıtırcık";
-  promptSummary: string;
-  imageUrl: string | null;
-}
-
 type VideoDurationMode = "FULL_8M" | "FAST_PREVIEW";
 
 const THEMES: StudioTheme[] = [
@@ -83,13 +74,39 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "ar", label: "العربية" },
 ];
 
-function buildGoogleFlowPrompt(sc: StudioSceneItem, theme: StudioTheme): string {
+// Yüklenen videodaki sinematik gerçekçi ana karakter kimliği
+const CINEMATIC_LEAD_ANCHOR =
+  "Photorealistic cinematic film still, same middle-aged man with salt-and-pepper silver-gray hair and neatly trimmed beard, wearing an off-white chunky knit sweater under a dark brown leather jacket";
+
+const CINEMATIC_ENVIRONMENTS = [
+  "modern dark analytics room with glowing data monitors and network graphs, moody blue and warm rim lighting",
+  "spacious industrial warehouse aisle lined with stacked cardboard boxes and shelves, walking forward and inspecting packages",
+  "warm intimate study desk at night with open books, notebook, laptop, and a warm brass desk lamp",
+  "bright artisan craft studio with wooden table, natural yarn/macrame work, and collaborators in soft focus",
+  "dusk window scene with raindrops on glass, soft city evening bokeh outside, and warm indoor depth",
+  "high mountain ridge overlook at golden hour sunset with warm sunlight and expansive valley haze",
+];
+
+function buildCinematicFlowPrompt(
+  sc: StudioSceneItem,
+  sceneIndex: number,
+  topic: string
+): string {
+  const env =
+    CINEMATIC_ENVIRONMENTS[sceneIndex % CINEMATIC_ENVIRONMENTS.length];
+  const actionByAct: Record<StudioSceneItem["act_name"], string> = {
+    Hook: "speaking directly to camera with calm conviction and subtle natural hand gesture",
+    Problem: "examining details thoughtfully and turning toward the subject with focused expression",
+    Discovery: "walking smoothly or gesturing naturally while explaining a key insight",
+    Quiz: "pausing with an engaging, reflective expression as if inviting a thoughtful answer",
+    Summary: "looking out toward the horizon with a composed, forward-looking expression",
+  };
+
   return [
-    `3D Pixar-style family animation shot (${theme}).`,
-    `Act: ${sc.act_name}. Active speaker: ${sc.speaker}.`,
-    sc.visual_prompt_3d,
-    `Camera: ${sc.camera_note}.`,
-    `Cinematic golden-hour daylight, expressive character animation, natural depth of field, 16:9 widescreen, no text or subtitles.`,
+    `${CINEMATIC_LEAD_ANCHOR}, set in a ${env}.`,
+    `Scene theme: ${topic || sc.on_screen_concept_tr}.`,
+    `Action: ${actionByAct[sc.act_name]} (${sc.visual_prompt_3d}).`,
+    `Camera: ${sc.camera_note || "slow dolly medium shot"}, 35mm cinema lens, shallow depth of field, natural film grain, 16:9 widescreen, no text, no captions, no watermarks.`,
   ].join(" ");
 }
 
@@ -145,8 +162,8 @@ function speakSceneDialogue(
           : matching[0];
     }
     utter.lang = localeMap[lang] || "tr-TR";
-    utter.pitch = speaker === "Çınar" ? 1.18 : 1.32;
-    utter.rate = 1.02;
+    utter.pitch = 1.02;
+    utter.rate = 0.98;
     utter.volume = 1.0;
     window.speechSynthesis.speak(utter);
   } catch {
@@ -186,158 +203,57 @@ function wrapSubtitleLines(
   return lines;
 }
 
-function drawRich3DMeadowBackground(
+function drawCinematicAtmosphereFallback(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   t: number,
-  sceneIndex: number,
-  theme: StudioTheme
+  sceneIndex: number
 ) {
-  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.68);
-  if (sceneIndex % 3 === 0) {
-    sky.addColorStop(0, "#1e3a8a");
-    sky.addColorStop(0.45, "#0284c7");
-    sky.addColorStop(1, "#fde68a");
-  } else if (sceneIndex % 3 === 1) {
-    sky.addColorStop(0, "#0f766e");
-    sky.addColorStop(0.5, "#38bdf8");
-    sky.addColorStop(1, "#fef08a");
+  const mode = sceneIndex % 6;
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+
+  if (mode === 0) {
+    grad.addColorStop(0, "#090d16");
+    grad.addColorStop(0.6, "#132238");
+    grad.addColorStop(1, "#1e3a5f");
+  } else if (mode === 1) {
+    grad.addColorStop(0, "#1c1917");
+    grad.addColorStop(0.6, "#3b2f26");
+    grad.addColorStop(1, "#574434");
+  } else if (mode === 2) {
+    grad.addColorStop(0, "#14110f");
+    grad.addColorStop(0.65, "#2d2118");
+    grad.addColorStop(1, "#5c3d22");
+  } else if (mode === 3) {
+    grad.addColorStop(0, "#1f1b18");
+    grad.addColorStop(0.6, "#3d332a");
+    grad.addColorStop(1, "#6b5744");
+  } else if (mode === 4) {
+    grad.addColorStop(0, "#0c1322");
+    grad.addColorStop(0.6, "#1e293b");
+    grad.addColorStop(1, "#334155");
   } else {
-    sky.addColorStop(0, "#1d4ed8");
-    sky.addColorStop(0.5, "#60a5fa");
-    sky.addColorStop(1, "#fed7aa");
+    grad.addColorStop(0, "#1e293b");
+    grad.addColorStop(0.55, "#7c4a2d");
+    grad.addColorStop(1, "#d97706");
   }
-  ctx.fillStyle = sky;
+
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  const sunX = 980 - ((sceneIndex * 55) % 260);
-  const sunY = 125;
-  const sunGlow = ctx.createRadialGradient(sunX, sunY, 15, sunX, sunY, 240);
-  sunGlow.addColorStop(0, "rgba(255, 251, 235, 0.95)");
-  sunGlow.addColorStop(0.35, "rgba(253, 224, 71, 0.45)");
-  sunGlow.addColorStop(1, "rgba(253, 224, 71, 0)");
-  ctx.fillStyle = sunGlow;
+  const glowX = w * 0.68 + Math.sin(t * 0.8 + sceneIndex) * 28;
+  const glowY = h * 0.34 + Math.cos(t * 0.6 + sceneIndex) * 16;
+  const radial = ctx.createRadialGradient(glowX, glowY, 10, glowX, glowY, 320);
+  radial.addColorStop(0, "rgba(251, 191, 36, 0.22)");
+  radial.addColorStop(1, "rgba(251, 191, 36, 0)");
+  ctx.fillStyle = radial;
   ctx.beginPath();
-  ctx.arc(sunX, sunY, 240, 0, Math.PI * 2);
+  ctx.arc(glowX, glowY, 320, 0, Math.PI * 2);
   ctx.fill();
-
-  ctx.fillStyle = theme === "Bilim & Uzay" ? "#1e1b4b" : "#14532d";
-  ctx.beginPath();
-  ctx.moveTo(0, 390);
-  for (let x = 0; x <= w + 80; x += 80) {
-    const hillH = 355 + Math.sin(x * 0.008 + sceneIndex) * 35;
-    ctx.lineTo(x, hillH);
-  }
-  ctx.lineTo(w, h);
-  ctx.lineTo(0, h);
-  ctx.closePath();
-  ctx.fill();
-
-  const meadowGrad = ctx.createLinearGradient(0, 445, 0, h);
-  meadowGrad.addColorStop(0, "#22c55e");
-  meadowGrad.addColorStop(0.55, "#15803d");
-  meadowGrad.addColorStop(1, "#052e16");
-  ctx.fillStyle = meadowGrad;
-  ctx.beginPath();
-  ctx.moveTo(0, 465);
-  ctx.quadraticCurveTo(w * 0.5, 435, w, 465);
-  ctx.lineTo(w, h);
-  ctx.lineTo(0, h);
-  ctx.closePath();
-  ctx.fill();
-
-  const flowerColors = ["#f43f5e", "#facc15", "#c084fc", "#fb923c", "#38bdf8"];
-  for (let f = 0; f < 16; f++) {
-    const fx = ((f * 79 + sceneIndex * 43) % (w - 80)) + 40;
-    const fy = 495 + ((f * 37) % 120);
-    const stemSway = Math.sin(t * 3.5 + f) * 5;
-
-    ctx.strokeStyle = "#86efac";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(fx, fy + 16);
-    ctx.quadraticCurveTo(fx + stemSway, fy + 6, fx + stemSway * 1.2, fy);
-    ctx.stroke();
-
-    ctx.fillStyle = flowerColors[f % flowerColors.length];
-    ctx.beginPath();
-    ctx.arc(fx + stemSway * 1.2, fy, 6, 0, Math.PI * 2);
-    ctx.fill();
-  }
 }
 
-function drawCharacterCornerBadge(params: {
-  ctx: CanvasRenderingContext2D;
-  sprite?: HTMLImageElement;
-  fallbackName: "Çınar" | "Pıtırcık";
-  x: number;
-  groundY: number;
-  t: number;
-  isSpeaker: boolean;
-  isWalking: boolean;
-  size: number;
-}) {
-  const {
-    ctx,
-    sprite,
-    fallbackName,
-    x,
-    groundY,
-    t,
-    isSpeaker,
-    isWalking,
-    size,
-  } = params;
-
-  const stepBounce = isWalking
-    ? Math.abs(Math.sin(t * 7)) * 8
-    : isSpeaker
-    ? Math.abs(Math.sin(t * 10)) * 5
-    : 0;
-  const drawY = groundY - size - stepBounce;
-
-  ctx.save();
-
-  if (isSpeaker) {
-    ctx.shadowColor = "rgba(250, 204, 21, 0.75)";
-    ctx.shadowBlur = 18;
-  }
-
-  ctx.beginPath();
-  ctx.roundRect(x - size / 2, drawY, size, size, 18);
-  ctx.clip();
-
-  if (sprite && sprite.complete && sprite.naturalWidth > 0) {
-    const iw = sprite.naturalWidth;
-    const ih = sprite.naturalHeight;
-    const scale = Math.max(size / iw, size / ih);
-    const sw = iw * scale;
-    const sh = ih * scale;
-    ctx.drawImage(
-      sprite,
-      x - size / 2 + (size - sw) / 2,
-      drawY + (size - sh) / 2,
-      sw,
-      sh
-    );
-  } else {
-    ctx.fillStyle = fallbackName === "Çınar" ? "#ef4444" : "#22c55e";
-    ctx.fillRect(x - size / 2, drawY, size, size);
-  }
-
-  ctx.restore();
-
-  ctx.save();
-  ctx.strokeStyle = isSpeaker ? "#facc15" : "rgba(255,255,255,0.35)";
-  ctx.lineWidth = isSpeaker ? 3 : 1.5;
-  ctx.beginPath();
-  ctx.roundRect(x - size / 2, drawY, size, size, 18);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawCinematic3DFrame(params: {
+function drawCinematicFrame(params: {
   ctx: CanvasRenderingContext2D;
   sc: StudioSceneItem;
   sceneIndex: number;
@@ -346,9 +262,6 @@ function drawCinematic3DFrame(params: {
   sceneElapsedSec: number;
   sceneDurationSec: number;
   speakerText: string;
-  theme: StudioTheme;
-  cinarSprite?: HTMLImageElement;
-  pitircikSprite?: HTMLImageElement;
   sceneVideo?: HTMLVideoElement;
   sceneImage?: HTMLImageElement;
 }) {
@@ -361,9 +274,6 @@ function drawCinematic3DFrame(params: {
     sceneElapsedSec,
     sceneDurationSec,
     speakerText,
-    theme,
-    cinarSprite,
-    pitircikSprite,
     sceneVideo,
     sceneImage,
   } = params;
@@ -375,20 +285,20 @@ function drawCinematic3DFrame(params: {
     Math.min(1, sceneElapsedSec / Math.max(0.1, sceneDurationSec))
   );
 
-  ctx.fillStyle = "#020617";
+  ctx.fillStyle = "#05070c";
   ctx.fillRect(0, 0, w, h);
 
-  const hasFullSceneVideo = Boolean(sceneVideo && sceneVideo.readyState >= 2);
-  const hasFullSceneImage = Boolean(
+  const hasVideo = Boolean(sceneVideo && sceneVideo.readyState >= 2);
+  const hasImage = Boolean(
     sceneImage && sceneImage.complete && sceneImage.naturalWidth > 0
   );
 
-  if (hasFullSceneVideo && sceneVideo) {
+  if (hasVideo && sceneVideo) {
     ctx.drawImage(sceneVideo, 0, 0, w, h);
-  } else if (hasFullSceneImage && sceneImage) {
-    const zoom = 1.03 + Math.sin(progress * Math.PI) * 0.03;
-    const panX = Math.sin(progress * Math.PI * 2) * 14;
-    const panY = Math.cos(progress * Math.PI) * 8;
+  } else if (hasImage && sceneImage) {
+    const zoom = 1.02 + Math.sin(progress * Math.PI) * 0.03;
+    const panX = Math.sin(progress * Math.PI * 2) * 12;
+    const panY = Math.cos(progress * Math.PI) * 6;
     const dw = w * zoom;
     const dh = h * zoom;
     ctx.drawImage(
@@ -399,57 +309,28 @@ function drawCinematic3DFrame(params: {
       dh
     );
   } else {
-    drawRich3DMeadowBackground(ctx, w, h, sceneElapsedSec, sceneIndex, theme);
+    drawCinematicAtmosphereFallback(ctx, w, h, sceneElapsedSec, sceneIndex);
   }
 
-  // Tam ekran AI video yoksa karakter rozetlerini sol/sağ alt köşede göster
-  if (!hasFullSceneVideo) {
-    const groundY = 535;
-    const isWalking = sc.act_name === "Hook" || sc.act_name === "Discovery";
-    const walkOffset = isWalking ? Math.sin(sceneElapsedSec * 2) * 28 : 0;
-
-    drawCharacterCornerBadge({
-      ctx,
-      sprite: cinarSprite,
-      fallbackName: "Çınar",
-      x: 165 + walkOffset,
-      groundY,
-      t: sceneElapsedSec,
-      isSpeaker: sc.speaker === "Çınar",
-      isWalking,
-      size: 112,
-    });
-
-    drawCharacterCornerBadge({
-      ctx,
-      sprite: pitircikSprite,
-      fallbackName: "Pıtırcık",
-      x: 1115 - walkOffset,
-      groundY,
-      t: sceneElapsedSec + 0.4,
-      isSpeaker: sc.speaker === "Pıtırcık",
-      isWalking,
-      size: 112,
-    });
-  }
-
-  ctx.fillStyle = "rgba(2, 6, 23, 0.58)";
-  ctx.fillRect(0, 0, w, 40);
-  ctx.fillStyle = "#fde047";
-  ctx.font = "bold 15px sans-serif";
+  // Üst ince sinema zaman bilgisi
+  ctx.fillStyle = "rgba(5, 7, 12, 0.55)";
+  ctx.fillRect(0, 0, w, 36);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "600 14px sans-serif";
   ctx.fillText(
-    `${sc.act_name} • Sahne ${sc.scene_number}/${totalScenes} • ${Math.floor(
+    `Sahne ${sc.scene_number}/${totalScenes} • ${sc.act_name} • ${Math.floor(
       elapsedSec
     )} sn`,
     24,
-    26
+    23
   );
 
-  const bottomFade = ctx.createLinearGradient(0, h - 165, 0, h);
-  bottomFade.addColorStop(0, "rgba(2, 6, 23, 0)");
-  bottomFade.addColorStop(1, "rgba(2, 6, 23, 0.94)");
+  // Alt sinematik altyazı şeridi
+  const bottomFade = ctx.createLinearGradient(0, h - 150, 0, h);
+  bottomFade.addColorStop(0, "rgba(5, 7, 12, 0)");
+  bottomFade.addColorStop(1, "rgba(5, 7, 12, 0.92)");
   ctx.fillStyle = bottomFade;
-  ctx.fillRect(0, h - 165, w, 165);
+  ctx.fillRect(0, h - 150, w, 150);
 
   const words = speakerText ? speakerText.split(/\s+/) : [];
   const visibleCount = Math.max(
@@ -458,23 +339,21 @@ function drawCinematic3DFrame(params: {
   );
   const activeSub = words.slice(0, visibleCount).join(" ");
 
-  ctx.fillStyle = "#facc15";
-  ctx.font = "bold 19px sans-serif";
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "500 21px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(sc.speaker, w / 2, h - 92);
-
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "600 21px sans-serif";
   const lines = wrapSubtitleLines(ctx, activeSub, w - 180, 2);
   lines.forEach((line, idx) => {
-    ctx.fillText(line, w / 2, h - 58 + idx * 28);
+    ctx.fillText(line, w / 2, h - 62 + idx * 28);
   });
   ctx.textAlign = "left";
 }
 
-export default function AnimationStudioPage() {
-  const [theme, setTheme] = useState<StudioTheme>("Doğa & Hayvanlar");
-  const [topic, setTopic] = useState("Arılar Neden Çiçeklerden Vazgeçmez?");
+export default function CinematicRealisticStudioPage() {
+  const [theme, setTheme] = useState<StudioTheme>("Bilim & İcatlar" as StudioTheme);
+  const [topic, setTopic] = useState(
+    "Geleceğin Ticaret Modelleri, Üretim ve Yolculuk"
+  );
   const [selectedLangs, setSelectedLangs] = useState<StudioLang[]>([
     "tr",
     "en",
@@ -488,7 +367,6 @@ export default function AnimationStudioPage() {
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
 
   const [generating, setGenerating] = useState(false);
-  const [generatingCharAgent, setGeneratingCharAgent] = useState(false);
   const [synthesizingAudio, setSynthesizingAudio] = useState(false);
   const [renderingScenes, setRenderingScenes] = useState(false);
   const [renderingSceneNo, setRenderingSceneNo] = useState<number | null>(null);
@@ -508,22 +386,6 @@ export default function AnimationStudioPage() {
   const [synopsisTr, setSynopsisTr] = useState<string>("");
   const [totalDurationSec, setTotalDurationSec] = useState<number>(480);
   const [scenes, setScenes] = useState<StudioSceneItem[]>([]);
-  const [characterAssets, setCharacterAssets] = useState<
-    Record<"cinar" | "pitircik", CharacterAgentAsset>
-  >({
-    cinar: {
-      characterKey: "cinar",
-      name: "Çınar",
-      promptSummary: "3D Pixar Macera Kaşifi",
-      imageUrl: null,
-    },
-    pitircik: {
-      characterKey: "pitircik",
-      name: "Pıtırcık",
-      promptSummary: "3D Işıltılı Doğa Dostu",
-      imageUrl: null,
-    },
-  });
   const [audioByScene, setAudioByScene] = useState<
     Record<number, SceneAudioMeta>
   >({});
@@ -552,8 +414,8 @@ export default function AnimationStudioPage() {
     });
   };
 
-  async function handleCopyFlowPrompt(sc: StudioSceneItem) {
-    const prompt = buildGoogleFlowPrompt(sc, theme);
+  async function handleCopyFlowPrompt(sc: StudioSceneItem, index: number) {
+    const prompt = buildCinematicFlowPrompt(sc, index, topic.trim());
     try {
       await navigator.clipboard.writeText(prompt);
       setCopiedSceneNo(sc.scene_number);
@@ -568,21 +430,22 @@ export default function AnimationStudioPage() {
   function handleDownloadAllFlowPrompts() {
     if (scenes.length === 0) return;
     const lines = [
-      `BÖLÜM KODU: ${episodeCode || "STUDIO"}`,
+      `BÖLÜM KODU: ${episodeCode || "CINEMATIC-STUDIO"}`,
       `BAŞLIK: ${titleTr}`,
-      `TEMA: ${theme}`,
+      `STİL: Sinematik Gerçekçi (Photorealistic Cinematic)`,
+      `ANA KARAKTER SABİTLİĞİ: ${CINEMATIC_LEAD_ANCHOR}`,
       `GOOGLE FLOW ADRESİ: https://flow.google.com/`,
       "============================================================",
       "",
-      ...scenes.flatMap((sc) => [
-        `SAHNE #${sc.scene_number} (${sc.act_name} • ${sc.duration_sec} sn • Konuşan: ${sc.speaker})`,
+      ...scenes.flatMap((sc, idx) => [
+        `SAHNE #${sc.scene_number} (${sc.act_name} • ${sc.duration_sec} sn)`,
         `DİYALOG (${previewLang.toUpperCase()}): ${
           previewLang === "tr"
             ? sc.dialogue_tr
             : sc.translations?.[previewLang]?.dialogue || sc.dialogue_tr
         }`,
-        `GOOGLE FLOW PROMPT:`,
-        buildGoogleFlowPrompt(sc, theme),
+        `GOOGLE FLOW SİNEMATİK PROMPT:`,
+        buildCinematicFlowPrompt(sc, idx, topic.trim()),
         "------------------------------------------------------------",
         "",
       ]),
@@ -592,14 +455,16 @@ export default function AnimationStudioPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${(episodeCode || "bolum").toLowerCase()}-google-flow-promptlar.txt`;
+    a.download = `${(
+      episodeCode || "sinematik-bolum"
+    ).toLowerCase()}-flow-promptlar.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 
     setStageBanner(
-      `${scenes.length} sahne için Google Flow prompt listesi (.TXT) indirildi.`
+      `${scenes.length} sahne için sinematik gerçekçi Google Flow promptları (.TXT) indirildi.`
     );
   }
 
@@ -618,14 +483,12 @@ export default function AnimationStudioPage() {
       [sceneNumber]: {
         video_url: isVideo ? cleanUrl : `flow-image://scene-${sceneNumber}`,
         preview_image_url: isVideo ? null : cleanUrl,
-        render_mode: "Google Flow Medya Bağlantısı",
+        render_mode: "Google Flow Sinematik Medya",
         render_status: "completed",
       },
     }));
 
-    setStageBanner(
-      `Sahne #${sceneNumber} için Google Flow medyası bağlandı.`
-    );
+    setStageBanner(`Sahne #${sceneNumber} için Google Flow medyası bağlandı.`);
   }
 
   function handleLocalFileAttach(sceneNumber: number, file?: File | null) {
@@ -639,66 +502,12 @@ export default function AnimationStudioPage() {
       [sceneNumber]: {
         video_url: isVideo ? objectUrl : `flow-image://scene-${sceneNumber}`,
         preview_image_url: isVideo ? null : objectUrl,
-        render_mode: `Flow Yerel Dosya (${file.name})`,
+        render_mode: `Flow Dosyası (${file.name})`,
         render_status: "completed",
       },
     }));
 
-    setStageBanner(
-      `Sahne #${sceneNumber} için "${file.name}" dosyası bağlandı.`
-    );
-  }
-
-  async function handleRunCharacterVisualAgent(
-    targetKey?: "cinar" | "pitircik"
-  ) {
-    setGeneratingCharAgent(true);
-    setErrorMsg(null);
-
-    try {
-      const keysToRun: Array<"cinar" | "pitircik"> = targetKey
-        ? [targetKey]
-        : ["cinar", "pitircik"];
-
-      const res = await fetch("/api/studio/character-assets", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          episode_code: episodeCode || "STUDIO",
-          theme,
-          topic: topic.trim(),
-          characters: keysToRun,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data?.error || "Karakter Görsel Agentı görsel üretemedi.");
-        return;
-      }
-
-      setCharacterAssets((prev) => {
-        const next = { ...prev };
-        for (const item of data.assets || []) {
-          const key = item.characterKey as "cinar" | "pitircik";
-          if (key === "cinar" || key === "pitircik") {
-            next[key] = {
-              characterKey: key,
-              name: key === "cinar" ? "Çınar" : "Pıtırcık",
-              promptSummary: item.promptSummary || prev[key].promptSummary,
-              imageUrl: item.imageUrl || prev[key].imageUrl,
-            };
-          }
-        }
-        return next;
-      });
-
-      setStageBanner("Karakter Agentı ile 3D karakter görselleri oluşturuldu.");
-    } catch {
-      setErrorMsg("Karakter Görsel Agentı servisine bağlanılamadı.");
-    } finally {
-      setGeneratingCharAgent(false);
-    }
+    setStageBanner(`Sahne #${sceneNumber} için "${file.name}" bağlandı.`);
   }
 
   async function handleGenerateEpisode(e: React.FormEvent) {
@@ -786,7 +595,7 @@ export default function AnimationStudioPage() {
         const chunk = scenes.slice(i, i + batchSize);
         const doneSoFar = Math.min(i + chunk.length, scenes.length);
         setStageBanner(
-          `Gerçek ses kayıtları hazırlanıyor (${doneSoFar}/${scenes.length})...`
+          `Seslendirme hattı hazırlanıyor (${doneSoFar}/${scenes.length})...`
         );
 
         let apiItems: Array<{
@@ -857,9 +666,7 @@ export default function AnimationStudioPage() {
         setAudioByScene({ ...mergedMap });
       }
 
-      setStageBanner(
-        `${scenes.length} sahne için seslendirme hattı hazırlandı.`
-      );
+      setStageBanner(`${scenes.length} sahne için seslendirme hazırlandı.`);
     } catch {
       setErrorMsg("Seslendirme sırasında bir hata oluştu.");
     } finally {
@@ -886,7 +693,7 @@ export default function AnimationStudioPage() {
       for (let start = 0; start < targetList.length; start += batchSize) {
         const chunk = targetList.slice(start, start + batchSize);
         setStageBanner(
-          `AI 3D Video & Sahne Agentı çalışıyor (${Math.min(
+          `Sinematik sahne üretimi çalışıyor (${Math.min(
             start + chunk.length,
             targetList.length
           )}/${targetList.length})...`
@@ -902,8 +709,14 @@ export default function AnimationStudioPage() {
             body: JSON.stringify({
               episode_code: episodeCode,
               scene_number: targetSceneNumber,
-              scenes: chunk,
-              characterAssets,
+              scenes: chunk.map((sc) => ({
+                ...sc,
+                visual_prompt_3d: buildCinematicFlowPrompt(
+                  sc,
+                  sc.scene_number - 1,
+                  topic.trim()
+                ),
+              })),
             }),
           });
           clearTimeout(timer);
@@ -916,7 +729,7 @@ export default function AnimationStudioPage() {
                 next[item.scene_number] = {
                   video_url: item.video_url,
                   preview_image_url: item.preview_image_url || null,
-                  render_mode: item.render_mode || "AI 3D Sahne",
+                  render_mode: item.render_mode || "Sinematik Gerçekçi AI",
                   render_status: item.render_status || "completed",
                 };
                 completedCount += 1;
@@ -933,12 +746,9 @@ export default function AnimationStudioPage() {
           const next = { ...prev };
           for (const sc of chunk) {
             next[sc.scene_number] = {
-              video_url: `flow-ready://scene-${sc.scene_number}`,
-              preview_image_url:
-                sc.speaker === "Çınar"
-                  ? characterAssets.cinar.imageUrl
-                  : characterAssets.pitircik.imageUrl,
-              render_mode: "Google Flow Prompt Hazır",
+              video_url: `flow-cinematic://scene-${sc.scene_number}`,
+              preview_image_url: null,
+              render_mode: "Sinematik Flow Prompt Hazır",
               render_status: "ready_for_flow",
             };
             completedCount += 1;
@@ -948,10 +758,10 @@ export default function AnimationStudioPage() {
       }
 
       setStageBanner(
-        `${completedCount} sahne için AI 3D video/sahne üretimi tamamlandı.`
+        `${completedCount} sahne sinematik gerçekçi modda hazırlandı.`
       );
     } catch {
-      setErrorMsg("AI Sahne üretimi sırasında hata oluştu.");
+      setErrorMsg("Sahne üretimi sırasında hata oluştu.");
     } finally {
       setRenderingScenes(false);
       setRenderingSceneNo(null);
@@ -985,7 +795,7 @@ export default function AnimationStudioPage() {
 
       setPublishResult(data);
       setStageBanner(
-        `YouTube COPPA ("Çocuklara Özel") taslak paketi hazırlandı: ${data.draftId}`
+        `YouTube COPPA taslak paketi hazırlandı: ${data.draftId}`
       );
     } catch {
       setErrorMsg("YouTube yayın servisine ulaşılamadı.");
@@ -1001,7 +811,9 @@ export default function AnimationStudioPage() {
     stopRecordingRef.current = false;
     setErrorMsg(null);
     setStageBanner(null);
-    setVideoProgressText("AI 3D video klipleri, Flow medyaları ve ses birleştiriliyor...");
+    setVideoProgressText(
+      "Sinematik sahneler, Flow klipleri ve ses kanalı birleştiriliyor..."
+    );
 
     try {
       const manifestRes = await fetch("/api/studio/export-video", {
@@ -1012,7 +824,6 @@ export default function AnimationStudioPage() {
           language: previewLang,
           title_tr: titleTr,
           scenes,
-          characterAssets,
           audioByScene,
           renderByScene,
         }),
@@ -1068,9 +879,6 @@ export default function AnimationStudioPage() {
           return undefined;
         }
       };
-
-      const cinarSprite = await loadImg(characterAssets.cinar.imageUrl);
-      const pitircikSprite = await loadImg(characterAssets.pitircik.imageUrl);
 
       const loadedSceneImgs: Record<number, HTMLImageElement | undefined> = {};
       const loadedSceneVideos: Record<number, HTMLVideoElement | undefined> =
@@ -1217,7 +1025,7 @@ export default function AnimationStudioPage() {
           const sceneElapsed = frameIdx / fps;
           const currentTotalElapsed = elapsedSec + sceneElapsed;
 
-          drawCinematic3DFrame({
+          drawCinematicFrame({
             ctx,
             sc,
             sceneIndex: i,
@@ -1226,9 +1034,6 @@ export default function AnimationStudioPage() {
             sceneElapsedSec: sceneElapsed,
             sceneDurationSec: sceneSec,
             speakerText: dialogue,
-            theme,
-            cinarSprite,
-            pitircikSprite,
             sceneVideo: clipVid,
             sceneImage: loadedSceneImgs[sc.scene_number],
           });
@@ -1237,7 +1042,7 @@ export default function AnimationStudioPage() {
             setVideoProgressText(
               `${
                 durationMode === "FULL_8M"
-                  ? "Tam 8 Dakika (480 sn) 3D Doğa Filmi"
+                  ? "Tam Süre Sinematik Film (480 sn)"
                   : "Hızlı Önizleme (30 sn)"
               }: Sahne ${i + 1}/${scenes.length} • ${Math.floor(
                 currentTotalElapsed
@@ -1281,7 +1086,7 @@ export default function AnimationStudioPage() {
       setExportedVideoExt(ext);
       setExportedVideoUrl(url);
       setStageBanner(
-        `${episodeCode} için ${scenes.length} sahnelik 3D animasyon filmi (${Math.round(
+        `${episodeCode} için ${scenes.length} sahnelik sinematik film (${Math.round(
           elapsedSec
         )} sn) oluşturuldu.`
       );
@@ -1324,17 +1129,17 @@ export default function AnimationStudioPage() {
       episodeCode,
       titleTr,
       synopsisTr,
+      style: "photorealistic-cinematic",
+      leadCharacterAnchor: CINEMATIC_LEAD_ANCHOR,
       theme,
       topic: topic.trim(),
-      ageGroup: "6-9",
       totalDurationSec,
       previewLang,
-      characterAssets,
       youtubeDraft: publishResult,
       srtContent,
-      scenes: scenes.map((sc) => ({
+      scenes: scenes.map((sc, idx) => ({
         ...sc,
-        googleFlowPrompt: buildGoogleFlowPrompt(sc, theme),
+        googleFlowPrompt: buildCinematicFlowPrompt(sc, idx, topic.trim()),
         flowMediaUrl: flowUrlDrafts[sc.scene_number] || null,
         audio: audioByScene[sc.scene_number] || null,
         render: renderByScene[sc.scene_number] || null,
@@ -1347,14 +1152,14 @@ export default function AnimationStudioPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${episodeCode.toLowerCase()}-paket.json`;
+    link.download = `${episodeCode.toLowerCase()}-sinematik-paket.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
     setStageBanner(
-      `${episodeCode} bölüm paketi (${scenes.length} sahne ve Google Flow promptları) JSON olarak indirildi.`
+      `${episodeCode} sinematik bölüm paketi (${scenes.length} sahne) JSON olarak indirildi.`
     );
   }
 
@@ -1379,10 +1184,10 @@ export default function AnimationStudioPage() {
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-black tracking-tight text-white">
-                3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
+                Sinematik Gerçekçi Video Stüdyosu
               </h1>
               <p className="text-[11px] text-slate-400">
-                AI 3D Karakter & Video Agentı • Google Flow Sahne Bağlantısı • Temiz Ses Hattı
+                Sabit Karakter Kimliği • Çoklu Mekan Kurgu • Google Flow Senaryo & Medya Hattı
               </p>
             </div>
           </div>
@@ -1390,90 +1195,24 @@ export default function AnimationStudioPage() {
           <div className="flex items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 px-3 py-1.5 rounded-full font-bold">
               <ShieldCheck className="w-3.5 h-3.5" />
-              YouTube COPPA: Çocuklara Özel
+              YouTube COPPA Uyumlu
             </span>
           </div>
         </div>
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6 text-xs">
-        <section className="rounded-3xl bg-slate-900 border border-sky-400/25 p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Bot className="w-4 h-4 text-sky-400" />
-              <h2 className="text-sm font-black text-white">
-                Agent 1: Karakter Tasarım Agentı (3D Animasyon Karakterleri)
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleRunCharacterVisualAgent()}
-              disabled={generatingCharAgent}
-              className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-extrabold px-4 py-2 rounded-xl transition"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>
-                {generatingCharAgent
-                  ? "Karakterler Üretiliyor..."
-                  : "3D Karakter Görsellerini Üret"}
-              </span>
-            </button>
+        <section className="rounded-3xl bg-slate-900 border border-amber-400/25 p-5 space-y-2">
+          <div className="flex items-center gap-2 text-amber-300 font-extrabold">
+            <Camera className="w-4 h-4" />
+            <span>Sabit Sinematik Karakter Kimliği (Referans Profil)</span>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {Object.values(STUDIO_CHARACTERS).map((char) => {
-              const key = char.name === "Çınar" ? "cinar" : "pitircik";
-              const asset = characterAssets[key];
-
-              return (
-                <div
-                  key={char.key}
-                  className="rounded-2xl bg-slate-950 border border-white/10 p-4 flex items-start justify-between gap-3"
-                >
-                  <div className="flex items-start gap-3">
-                    {asset.imageUrl ? (
-                      <img
-                        src={asset.imageUrl}
-                        alt={`${char.name} 3D görseli`}
-                        className="w-20 h-20 rounded-xl object-cover shrink-0 border border-sky-400/40"
-                      />
-                    ) : (
-                      <div className="w-20 h-20 rounded-xl bg-slate-900 border border-white/10 text-sky-300 flex items-center justify-center shrink-0">
-                        <Users className="w-7 h-7" />
-                      </div>
-                    )}
-
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-black text-white">
-                          {char.name}
-                        </h3>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
-                          {char.role}
-                        </span>
-                      </div>
-                      <p className="text-slate-400 leading-relaxed">
-                        {asset.promptSummary}
-                      </p>
-                      <p className="text-[11px] text-sky-300">
-                        Ses Tonu: {char.voiceToneTr}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleRunCharacterVisualAgent(key)}
-                    disabled={generatingCharAgent}
-                    className="shrink-0 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold px-3 py-1.5 rounded-lg text-[11px] transition"
-                  >
-                    Yeniden Üret
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+          <p className="text-slate-200 leading-relaxed font-medium">
+            {CINEMATIC_LEAD_ANCHOR}
+          </p>
+          <p className="text-[11px] text-slate-400">
+            Mekan Akışı: Analiz odası ekranları → Depo koridoru → Sıcak lambalı çalışma masası → Üretim atölyesi → Yağmurlu cam kenarı → Gün batımı dağ manzarası.
+          </p>
         </section>
 
         <form
@@ -1483,10 +1222,10 @@ export default function AnimationStudioPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-amber-300 font-extrabold text-xs">
               <Sparkles className="w-4 h-4" />
-              <span>Agent 2: 8 Dakikalık (480 sn) 3D Macera Senaryosu</span>
+              <span>Senaryo ve Sinematik Sahne Planlayıcı</span>
             </span>
             <span className="text-[11px] text-slate-400">
-              Senaryo → 1. Ses → 2. AI 3D Video / Flow Medya → 3. 3D Film
+              Senaryo → Flow Promptları → 1. Ses → 2. Sahne → 3. Film
             </span>
           </div>
 
@@ -1510,13 +1249,13 @@ export default function AnimationStudioPage() {
 
             <div className="md:col-span-2">
               <label className="block text-[11px] font-bold text-slate-300 mb-1.5">
-                Bölüm Konusu (6–9 Yaş)
+                Bölüm / Film Konusu
               </label>
               <input
                 required
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="Örn: Arılar Neden Çiçeklerden Vazgeçmez?"
+                placeholder="Örn: Geleceğin Ticaret Modelleri, Üretim ve Yolculuk"
                 className="w-full bg-slate-950 border border-white/15 rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-amber-400"
               />
             </div>
@@ -1556,7 +1295,7 @@ export default function AnimationStudioPage() {
               <span>
                 {generating
                   ? "Senaryo Hazırlanıyor..."
-                  : "8 Dakikalık Bölümü Üret"}
+                  : "Sinematik Bölümü Üret"}
               </span>
             </button>
           </div>
@@ -1606,8 +1345,8 @@ export default function AnimationStudioPage() {
                   <Video className="w-4 h-4" />
                   <span>
                     {renderingScenes && renderingSceneNo === null
-                      ? "AI Sahneler Üretiliyor..."
-                      : "2. AI 3D Video Üret"}
+                      ? "Sahneler Üretiliyor..."
+                      : "2. Sinematik Sahne Üret"}
                   </span>
                 </button>
 
@@ -1630,7 +1369,7 @@ export default function AnimationStudioPage() {
                   <span>
                     {publishingYoutube
                       ? "Taslak Hazırlanıyor..."
-                      : "YouTube Taslak (COPPA)"}
+                      : "YouTube Taslak"}
                   </span>
                 </button>
 
@@ -1662,7 +1401,7 @@ export default function AnimationStudioPage() {
                     className="inline-flex items-center gap-1.5 bg-violet-400 hover:bg-violet-300 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
                   >
                     <Clapperboard className="w-4 h-4" />
-                    <span>3. 3D Filmi Oluştur</span>
+                    <span>3. Filmi Oluştur</span>
                   </button>
                 ) : (
                   <button
@@ -1681,7 +1420,7 @@ export default function AnimationStudioPage() {
                   className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white border border-white/15 font-extrabold px-4 py-2.5 rounded-xl transition"
                 >
                   <Download className="w-4 h-4 text-amber-300" />
-                  <span>JSON + Flow Paket</span>
+                  <span>JSON Paket</span>
                 </button>
               </div>
             </div>
@@ -1703,7 +1442,7 @@ export default function AnimationStudioPage() {
               <div className="rounded-2xl bg-slate-900 border border-violet-400/30 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-black text-white">
-                    Oluşturulan 3D Animasyon Filmi ve Altyazı Çıktısı
+                    Oluşturulan Sinematik Film ve Altyazı Çıktısı
                   </h3>
                   <div className="flex flex-wrap items-center gap-2">
                     {exportedVideoUrl && (
@@ -1715,7 +1454,9 @@ export default function AnimationStudioPage() {
                         className="inline-flex items-center gap-1.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold px-4 py-2 rounded-xl transition"
                       >
                         <Download className="w-4 h-4" />
-                        <span>Videoyu İndir (.{exportedVideoExt.toUpperCase()})</span>
+                        <span>
+                          Videoyu İndir (.{exportedVideoExt.toUpperCase()})
+                        </span>
                       </a>
                     )}
                     {srtContent && (
@@ -1812,7 +1553,7 @@ export default function AnimationStudioPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {visibleScenes.map((sc) => {
+              {visibleScenes.map((sc, idx) => {
                 const localizedText =
                   previewLang === "tr"
                     ? sc.dialogue_tr
@@ -1824,7 +1565,11 @@ export default function AnimationStudioPage() {
                       sc.on_screen_concept_tr;
                 const audioMeta = audioByScene[sc.scene_number];
                 const renderMeta = renderByScene[sc.scene_number];
-                const flowPrompt = buildGoogleFlowPrompt(sc, theme);
+                const flowPrompt = buildCinematicFlowPrompt(
+                  sc,
+                  idx,
+                  topic.trim()
+                );
                 const draftUrl = flowUrlDrafts[sc.scene_number] || "";
 
                 return (
@@ -1841,13 +1586,16 @@ export default function AnimationStudioPage() {
                           {sc.act_name} • {sc.duration_sec} sn
                         </span>
                       </div>
-                      <span className="text-[11px] font-bold text-sky-300">
-                        Konuşan: {sc.speaker}
+                      <span className="text-[11px] font-bold text-slate-300">
+                        {CINEMATIC_ENVIRONMENTS[
+                          idx % CINEMATIC_ENVIRONMENTS.length
+                        ].slice(0, 32)}
+                        ...
                       </span>
                     </div>
 
                     <p className="text-[11px] font-extrabold text-emerald-300">
-                      Ekran Kavramı: {localizedConcept}
+                      Sahne Odağı: {localizedConcept}
                     </p>
 
                     <p className="text-slate-100 leading-relaxed">
@@ -1858,8 +1606,8 @@ export default function AnimationStudioPage() {
                       <div className="rounded-xl bg-sky-950/50 border border-sky-400/25 p-2.5 space-y-1.5 text-[11px]">
                         <div className="flex items-center justify-between text-sky-200 font-bold">
                           <span>
-                            Ses Durumu: {audioMeta.tts_status} • Tahmini
-                            Konuşma: {audioMeta.estimated_speech_sec} sn
+                            Ses: {audioMeta.tts_status} • Tahmini:{" "}
+                            {audioMeta.estimated_speech_sec} sn
                           </span>
                         </div>
                         {audioMeta.audio_url &&
@@ -1877,7 +1625,7 @@ export default function AnimationStudioPage() {
                       <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/25 p-2.5 space-y-1.5 text-[11px]">
                         <div className="flex items-center justify-between text-emerald-200 font-bold">
                           <span>
-                            Sahne Durumu: {renderMeta.render_status} (
+                            Durum: {renderMeta.render_status} (
                             {renderMeta.render_mode})
                           </span>
                         </div>
@@ -1895,7 +1643,7 @@ export default function AnimationStudioPage() {
                         ) : renderMeta.preview_image_url ? (
                           <img
                             src={renderMeta.preview_image_url}
-                            alt={`Sahne #${sc.scene_number} önizleme`}
+                            alt={`Sahne #${sc.scene_number}`}
                             className="w-full h-44 object-cover rounded-lg border border-white/10"
                           />
                         ) : null}
@@ -1905,12 +1653,12 @@ export default function AnimationStudioPage() {
                     <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-2 text-[11px] text-slate-400">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong className="text-amber-300">
-                          Google Flow Sahne Promptu
+                          Google Flow Sinematik Prompt
                         </strong>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => handleCopyFlowPrompt(sc)}
+                            onClick={() => handleCopyFlowPrompt(sc, idx)}
                             className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold px-2.5 py-1 rounded-md text-[10px]"
                           >
                             {copiedSceneNo === sc.scene_number ? (
@@ -1992,7 +1740,7 @@ export default function AnimationStudioPage() {
                           {renderingScenes &&
                           renderingSceneNo === sc.scene_number
                             ? "Üretiliyor..."
-                            : "Bu Sahneyi AI Video Üret"}
+                            : "Bu Sahneyi Üret"}
                         </span>
                       </button>
                     </div>
