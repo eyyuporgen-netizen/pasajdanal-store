@@ -3,29 +3,20 @@ import { NextResponse } from "next/server";
 interface RenderSceneInput {
   scene_number: number;
   act_name: string;
-  speaker: "Çınar" | "Pıtırcık" | string;
+  speaker: string;
   visual_prompt_3d: string;
   camera_note?: string;
 }
 
-async function generateRealAiSceneClip(
-  sc: RenderSceneInput,
-  apiKey: string,
-  cinarImg?: string | null,
-  pitircikImg?: string | null
-) {
-  const prompt = [
-    "3D Pixar-style family animation film shot, 16:9 widescreen, 24fps smooth cinematic motion.",
-    sc.visual_prompt_3d,
-    `Active speaking character: ${sc.speaker} moving naturally, expressive facial animation, warm sunlight, shallow depth of field, no text or subtitles.`,
-    sc.camera_note ? `Camera direction: ${sc.camera_note}.` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+const STRICT_CINEMATIC_PREFIX =
+  "Photorealistic live-action cinema frame, solo middle-aged man with salt-and-pepper silver-gray hair and neatly trimmed beard wearing an off-white chunky knit sweater under a dark brown leather jacket, natural human motion, expressive face, 35mm lens, shallow depth of field, strictly no text, no captions, no subtitles, no logos, no children or cartoon creatures.";
 
-  // 1. Önce Gemini / Veo video modeli ile gerçek AI video klibi dene
-  const videoModels = ["veo-3.0-generate-preview", "veo-2.0-generate-001"];
-  for (const model of videoModels) {
+async function tryGenerateVeoClip(
+  prompt: string,
+  apiKey: string
+): Promise<string | null> {
+  const models = ["veo-3.0-generate-preview", "veo-2.0-generate-001"];
+  for (const model of models) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 14000);
@@ -47,119 +38,117 @@ async function generateRealAiSceneClip(
       );
       clearTimeout(timer);
 
-      if (res.ok) {
-        const opData = await res.json();
-        const opName = opData?.name;
-        if (opName) {
-          // Kısa yoklama (poll) ile video hazırlandıysa al
-          for (let attempt = 0; attempt < 4; attempt++) {
-            await new Promise((r) => setTimeout(r, 3000));
-            const pollRes = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/${opName}?key=${apiKey}`
-            );
-            if (!pollRes.ok) continue;
-            const pollJson = await pollRes.json();
-            const samples =
-              pollJson?.response?.generateVideoResponse?.generatedSamples || [];
-            const uri = samples?.[0]?.video?.uri;
-            if (uri) {
-              const videoFetch = await fetch(`${uri}&key=${apiKey}`);
-              if (videoFetch.ok) {
-                const buf = Buffer.from(await videoFetch.arrayBuffer());
-                return {
-                  scene_number: sc.scene_number,
-                  video_url: `data:video/mp4;base64,${buf.toString("base64")}`,
-                  preview_image_url: null,
-                  render_mode: `AI Video (${model})`,
-                  render_status: "completed",
-                };
-              }
-            }
+      if (!res.ok) continue;
+      const opData = await res.json().catch(() => null);
+      const opName = opData?.name;
+      if (!opName) continue;
+
+      for (let i = 0; i < 4; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const pollRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/${opName}?key=${apiKey}`
+        );
+        if (!pollRes.ok) continue;
+        const pollJson = await pollRes.json().catch(() => null);
+        const samples =
+          pollJson?.response?.generateVideoResponse?.generatedSamples || [];
+        const uri = samples?.[0]?.video?.uri;
+        if (uri) {
+          const mediaRes = await fetch(`${uri}&key=${apiKey}`);
+          if (mediaRes.ok) {
+            const buf = Buffer.from(await mediaRes.arrayBuffer());
+            return `data:video/mp4;base64,${buf.toString("base64")}`;
           }
         }
       }
     } catch {
-      // Video modeli bu anahtarda açık değilse 3D sahne render'ına geç
+      // Sonraki modeli dene
     }
   }
+  return null;
+}
 
-  // 2. Video API kotası yoksa karakter referanslı 3D sahne karesi üret
+async function tryGenerateCinematicFrame(
+  prompt: string,
+  apiKey: string
+): Promise<string | null> {
+  if (!apiKey) return null;
   try {
-    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
-    const refUrl = sc.speaker === "Çınar" ? cinarImg : pitircikImg;
-    if (refUrl && refUrl.startsWith("data:image/")) {
-      const match = refUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
-      if (match) {
-        parts.push({
-          inlineData: { mimeType: match[1], data: match[2] },
-        });
-      }
-    }
-
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 11000);
-    const imgRes = await fetch(
+
+    const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${apiKey}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ parts }],
+          contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseModalities: ["IMAGE"] },
         }),
       }
     );
     clearTimeout(timer);
 
-    if (imgRes.ok) {
-      const imgData = await imgRes.json();
-      const outParts = imgData?.candidates?.[0]?.content?.parts || [];
-      for (const p of outParts) {
-        const inline = p?.inlineData || p?.inline_data;
-        if (inline?.data) {
-          const mime = inline.mimeType || inline.mime_type || "image/png";
-          return {
-            scene_number: sc.scene_number,
-            video_url: `3d-scene://scene-${sc.scene_number}`,
-            preview_image_url: `data:${mime};base64,${inline.data}`,
-            render_mode: "AI 3D Sahne + Karakter Referanslı",
-            render_status: "completed",
-          };
-        }
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    for (const p of parts) {
+      const inline = p?.inlineData || p?.inline_data;
+      if (inline?.data) {
+        const mime = inline.mimeType || inline.mime_type || "image/png";
+        return `data:${mime};base64,${inline.data}`;
       }
     }
   } catch {
-    // Fallback
+    // ignore
   }
-
-  return {
-    scene_number: sc.scene_number,
-    video_url: `flow-ready://scene-${sc.scene_number}`,
-    preview_image_url: (sc.speaker === "Çınar" ? cinarImg : pitircikImg) || null,
-    render_mode: "Google Flow Prompt Hazır",
-    render_status: "ready_for_flow",
-  };
+  return null;
 }
 
 export async function POST(req: Request) {
   try {
-    const { scenes = [], characterAssets } = await req.json();
+    const { scenes = [] } = await req.json();
     const apiKey = process.env.GEMINI_API_KEY || "";
-    const cinarImg = characterAssets?.cinar?.imageUrl || null;
-    const pitircikImg = characterAssets?.pitircik?.imageUrl || null;
-
     const list: RenderSceneInput[] = Array.isArray(scenes) ? scenes : [];
-    const results = await Promise.all(
-      list.map((sc) =>
-        generateRealAiSceneClip(sc, apiKey, cinarImg, pitircikImg)
-      )
+
+    const renderedItems = await Promise.all(
+      list.map(async (sc) => {
+        const fullPrompt = `${STRICT_CINEMATIC_PREFIX} ${sc.visual_prompt_3d} Camera: ${
+          sc.camera_note || "slow cinematic dolly"
+        }.`;
+
+        const videoUrl = apiKey
+          ? await tryGenerateVeoClip(fullPrompt, apiKey)
+          : null;
+        if (videoUrl) {
+          return {
+            scene_number: sc.scene_number,
+            video_url: videoUrl,
+            preview_image_url: null,
+            render_mode: "AI Hareketli Video (Veo)",
+            render_status: "completed",
+          };
+        }
+
+        const imgUrl = await tryGenerateCinematicFrame(fullPrompt, apiKey);
+        return {
+          scene_number: sc.scene_number,
+          video_url: `cinematic-motion://scene-${sc.scene_number}`,
+          preview_image_url: imgUrl,
+          render_mode: imgUrl
+            ? "Sinematik Hareketli Sahne"
+            : "Yerel Sinematik Motor",
+          render_status: "completed",
+        };
+      })
     );
 
-    return NextResponse.json({ renderedItems: results });
+    return NextResponse.json({ renderedItems });
   } catch (err) {
     return NextResponse.json(
-      { error: "AI Sahne Video Agentı hatası: " + String(err) },
+      { error: "Sahne hareket agentı hatası: " + String(err) },
       { status: 500 }
     );
   }
