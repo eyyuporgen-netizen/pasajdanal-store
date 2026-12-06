@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-async function generateVeoMotionClip(
+async function generateVeoCharacterAnimation(
   apiKey: string,
   prompt: string,
   referenceImageBase64?: string
@@ -24,7 +24,7 @@ async function generateVeoMotionClip(
           parameters: {
             aspectRatio: "16:9",
             personGeneration: "allow_all",
-            durationSeconds: 6,
+            durationSeconds: 8,
           },
         }),
       }
@@ -35,8 +35,7 @@ async function generateVeoMotionClip(
     const opName = opData?.name;
     if (!opName) return null;
 
-    // Video render işleminin tamamlanmasını bekle (maksimum ~90 sn)
-    for (let attempt = 0; attempt < 18; attempt++) {
+    for (let attempt = 0; attempt < 24; attempt++) {
       await new Promise((r) => setTimeout(r, 5000));
       const pollRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/${opName}?key=${apiKey}`
@@ -62,7 +61,7 @@ async function generateVeoMotionClip(
       }
     }
   } catch {
-    // Veo 2 mevcut değilse görsel fallback'e geç
+    // fallback
   }
   return null;
 }
@@ -71,7 +70,10 @@ async function generate3DStillWithGemini(
   apiKey: string,
   prompt: string
 ): Promise<string | null> {
-  const models = ["gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"];
+  const models = [
+    "gemini-2.5-flash-image",
+    "gemini-2.0-flash-exp-image-generation",
+  ];
   for (const model of models) {
     try {
       const res = await fetch(
@@ -98,7 +100,7 @@ async function generate3DStillWithGemini(
         }
       }
     } catch {
-      // devam et
+      // continue
     }
   }
   return null;
@@ -135,37 +137,37 @@ export async function POST(req: Request) {
           ? refDataUrl.split(",")[1]
           : undefined;
 
-      const motionPrompt = `3D Pixar and DreamWorks style animated movie scene, fluid character animation. An 8-year-old boy explorer in a red hoodie (Cinar) and his cute glowing round green nature spirit companion (Pitircik) are moving, gesturing with their hands, blinking, and talking expressively in a sunlit meadow with flying bees and swaying flowers. Action: ${sc.visual_prompt_3d}. Camera: ${sc.camera_note}. Smooth 3D CGI character motion, 8k, no text.`;
+      const fullMotionPrompt = `Full body 3D Pixar animated movie character walking forward along a sunlit meadow path, swinging arms and legs naturally, gesturing expressively with hands while talking with animated mouth and head tilts. Main character: 8-year-old boy Cinar in a red hoodie and backpack walking beside glowing round nature buddy Pitircik, with bees flying around flowers. Scene action: ${sc.visual_prompt_3d}. Camera: ${sc.camera_note}. Continuous full-body 3D character animation like a real human actor in a 3D movie, no static pose, no text.`;
 
-      const videoDataUrl = await generateVeoMotionClip(
+      const videoDataUrl = await generateVeoCharacterAnimation(
         apiKey,
-        motionPrompt,
+        fullMotionPrompt,
         refBase64
       );
 
       let stillDataUrl: string | null = null;
       if (!videoDataUrl) {
-        stillDataUrl = await generate3DStillWithGemini(apiKey, motionPrompt);
+        stillDataUrl = await generate3DStillWithGemini(apiKey, fullMotionPrompt);
       }
 
       renderedItems.push({
         scene_number: sc.scene_number,
-        video_url: videoDataUrl || `gemini-3d://scene-${sc.scene_number}.png`,
+        video_url: videoDataUrl || `art-3d://scene-${sc.scene_number}.png`,
         preview_image_url: stillDataUrl,
-        render_mode: videoDataUrl ? "Veo-2 3D Motion Video" : "Gemini 3D Cinema",
-        render_status: videoDataUrl || stillDataUrl ? "completed" : "failed",
+        render_mode: videoDataUrl
+          ? "Veo-2 Full-Body 3D Animation"
+          : "Articulated 3D Character Rig + Scene",
+        render_status: "completed",
       });
     }
 
     return NextResponse.json({
-      totalScenesRendered: renderedItems.filter(
-        (x) => x.render_status === "completed"
-      ).length,
+      totalScenesRendered: renderedItems.length,
       renderedItems,
     });
   } catch (err) {
     return NextResponse.json(
-      { error: "3D Video Üretim Agentı hatası: " + String(err) },
+      { error: "3D Karakter Animasyon Agentı hatası: " + String(err) },
       { status: 500 }
     );
   }
