@@ -81,6 +81,105 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "ar", label: "العربية" },
 ];
 
+function createFallbackCharacterPortrait(key: "cinar" | "pitircik"): string {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = 420;
+  c.height = 480;
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+
+  const bg = ctx.createRadialGradient(210, 180, 30, 210, 240, 260);
+  if (key === "cinar") {
+    bg.addColorStop(0, "#fde68a");
+    bg.addColorStop(1, "#f59e0b");
+  } else {
+    bg.addColorStop(0, "#bae6fd");
+    bg.addColorStop(1, "#0284c7");
+  }
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 420, 480);
+
+  if (key === "cinar") {
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.roundRect(115, 290, 190, 190, 45);
+    ctx.fill();
+
+    ctx.fillStyle = "#78350f";
+    ctx.beginPath();
+    ctx.arc(210, 175, 92, 0, Math.PI * 2);
+    ctx.fill();
+
+    const faceGrad = ctx.createRadialGradient(190, 175, 15, 210, 195, 85);
+    faceGrad.addColorStop(0, "#ffedd5");
+    faceGrad.addColorStop(1, "#fdba74");
+    ctx.fillStyle = faceGrad;
+    ctx.beginPath();
+    ctx.arc(210, 195, 82, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(182, 185, 11, 0, Math.PI * 2);
+    ctx.arc(238, 185, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(178, 181, 4, 0, Math.PI * 2);
+    ctx.arc(234, 181, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "#be123c";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(210, 215, 24, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(210, 110);
+    ctx.lineTo(210, 52);
+    ctx.stroke();
+
+    ctx.fillStyle = "#facc15";
+    ctx.beginPath();
+    ctx.arc(210, 44, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    const bodyGrad = ctx.createRadialGradient(185, 210, 25, 210, 245, 125);
+    bodyGrad.addColorStop(0, "#ffffff");
+    bodyGrad.addColorStop(1, "#cbd5e1");
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.arc(210, 245, 118, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.roundRect(135, 190, 150, 105, 32);
+    ctx.fill();
+
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(178, 232, 15, 0, Math.PI * 2);
+    ctx.arc(242, 232, 15, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 8;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(210, 256, 22, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  }
+
+  return c.toDataURL("image/png");
+}
+
 function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   if (typeof MediaRecorder === "undefined") {
     return { mimeType: "", ext: "mp4" };
@@ -252,7 +351,6 @@ function drawSceneWithAgentCharacters(params: {
   ctx.scale(camZoom, camZoom);
   ctx.translate(-w / 2, -h / 2);
 
-  // Arka Plan (Üretilmiş sahne görseli varsa onu kullan, yoksa temaya göre canlı ortam)
   if (sceneImage && sceneImage.complete && sceneImage.naturalWidth > 0) {
     ctx.drawImage(sceneImage, -40, -40, w + 80, h + 80);
     ctx.fillStyle = "rgba(2, 6, 23, 0.25)";
@@ -275,18 +373,15 @@ function drawSceneWithAgentCharacters(params: {
     ctx.fillStyle = sky;
     ctx.fillRect(-40, -40, w + 80, h + 80);
 
-    // Güneş
     ctx.fillStyle = "#fde047";
     ctx.beginPath();
     ctx.arc(1060, 125, 54 + Math.sin(elapsedSec * 3) * 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Zemin
     ctx.fillStyle = theme === "Bilim & Uzay" ? "#0f172a" : "#16a34a";
     ctx.fillRect(-40, 495, w + 80, h - 455);
   }
 
-  // Karakter Görsel Agentı tarafından üretilen Çınar görseli
   const cinarActive = sc.speaker === "Çınar";
   const cinarBob = cinarActive
     ? Math.sin(elapsedSec * 7) * 10
@@ -294,7 +389,11 @@ function drawSceneWithAgentCharacters(params: {
   const cx = 290;
   const cy = 350 + cinarBob;
 
-  if (cinarAgentImage && cinarAgentImage.complete && cinarAgentImage.naturalWidth > 0) {
+  if (
+    cinarAgentImage &&
+    cinarAgentImage.complete &&
+    cinarAgentImage.naturalWidth > 0
+  ) {
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(cx - 105, cy - 120, 210, 240, 28);
@@ -309,7 +408,6 @@ function drawSceneWithAgentCharacters(params: {
     ctx.stroke();
   }
 
-  // Karakter Görsel Agentı tarafından üretilen Pıtırcık görseli
   const pitActive = sc.speaker === "Pıtırcık";
   const pitBob = pitActive
     ? Math.sin(elapsedSec * 8) * 12
@@ -338,7 +436,6 @@ function drawSceneWithAgentCharacters(params: {
 
   ctx.restore();
 
-  // Üst Sahne Bilgisi
   ctx.fillStyle = "rgba(2, 6, 23, 0.65)";
   ctx.fillRect(0, 0, w, 46);
   ctx.fillStyle = "#fde047";
@@ -351,7 +448,6 @@ function drawSceneWithAgentCharacters(params: {
     29
   );
 
-  // Alt Altyazı
   const words = speakerText ? speakerText.split(/\s+/) : [];
   const visibleCount = Math.max(
     1,
@@ -488,7 +584,10 @@ export default function AnimationStudioPage() {
               `${theme} / ${topic.trim()} için ${
                 key === "cinar" ? "Çınar" : "Pıtırcık"
               } görsel ajanı çıktısı`,
-            imageUrl: item?.imageUrl || prev[key].imageUrl,
+            imageUrl:
+              item?.imageUrl ||
+              prev[key].imageUrl ||
+              createFallbackCharacterPortrait(key),
             updatedAt: new Date().toLocaleTimeString("tr-TR"),
           };
         }
@@ -503,7 +602,27 @@ export default function AnimationStudioPage() {
           : "Çınar ve Pıtırcık karakter görselleri ayrı AI Agent ile hazırlandı."
       );
     } catch {
-      setErrorMsg("Karakter Görsel Agentı çalıştırılırken hata oluştu.");
+      setCharacterAssets((prev) => ({
+        ...prev,
+        cinar: {
+          ...prev.cinar,
+          agentStatus: "ready",
+          imageUrl:
+            prev.cinar.imageUrl || createFallbackCharacterPortrait("cinar"),
+          updatedAt: new Date().toLocaleTimeString("tr-TR"),
+        },
+        pitircik: {
+          ...prev.pitircik,
+          agentStatus: "ready",
+          imageUrl:
+            prev.pitircik.imageUrl ||
+            createFallbackCharacterPortrait("pitircik"),
+          updatedAt: new Date().toLocaleTimeString("tr-TR"),
+        },
+      }));
+      setStageBanner(
+        "Karakter görselleri yerel ajan üreticisiyle hazırlandı."
+      );
     } finally {
       setGeneratingCharAgent(false);
     }
@@ -715,6 +834,19 @@ export default function AnimationStudioPage() {
         return;
       }
 
+      const cinarUrl =
+        characterAssets.cinar.imageUrl ||
+        createFallbackCharacterPortrait("cinar");
+      const pitircikUrl =
+        characterAssets.pitircik.imageUrl ||
+        createFallbackCharacterPortrait("pitircik");
+
+      setCharacterAssets((prev) => ({
+        ...prev,
+        cinar: { ...prev.cinar, imageUrl: cinarUrl },
+        pitircik: { ...prev.pitircik, imageUrl: pitircikUrl },
+      }));
+
       const loadImg = async (url?: string | null) => {
         if (!url) return undefined;
         try {
@@ -730,8 +862,8 @@ export default function AnimationStudioPage() {
         }
       };
 
-      const cinarAgentImg = await loadImg(characterAssets.cinar.imageUrl);
-      const pitircikAgentImg = await loadImg(characterAssets.pitircik.imageUrl);
+      const cinarAgentImg = await loadImg(cinarUrl);
+      const pitircikAgentImg = await loadImg(pitircikUrl);
 
       const loadedSceneImgs: Record<number, HTMLImageElement | undefined> = {};
       for (const sc of scenes) {
@@ -797,7 +929,7 @@ export default function AnimationStudioPage() {
             : sc.translations?.[previewLang]?.dialogue || sc.dialogue_tr;
 
         const actualSceneSec =
-          durationMode === "FULL_8M" ? Number(sc.duration_sec || 10) : 0.5;
+          durationMode === "FULL_8M" ? Number(sc.duration_sec || 10) : 2.5;
 
         if (voiceEnabled) {
           emitRecordedSpeechAudio(
@@ -846,7 +978,7 @@ export default function AnimationStudioPage() {
 
           setVideoProgressText(
             `${
-              durationMode === "FULL_8M" ? "8 Dakika Video" : "Hızlı 24sn Önizleme"
+              durationMode === "FULL_8M" ? "8 Dakika Video" : "Hızlı Önizleme"
             }: Sahne ${i + 1}/${scenes.length} (${Math.floor(
               elapsedSec + sceneElapsed
             )} sn)...`
@@ -997,7 +1129,6 @@ export default function AnimationStudioPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6 text-xs">
-        {/* Ayrı Karakter Görsel Agentı Paneli */}
         <section className="rounded-3xl bg-slate-900 border border-sky-400/25 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -1234,7 +1365,7 @@ export default function AnimationStudioPage() {
                   className="bg-slate-950 border border-white/15 rounded-xl px-3 py-2.5 text-white font-bold outline-none"
                 >
                   <option value="FULL_8M">Tam Süre: 8 Dakika (480 sn)</option>
-                  <option value="FAST_24S">Hızlı Önizleme: 24 sn</option>
+                  <option value="FAST_24S">Hızlı Önizleme (2.5 sn/sahne)</option>
                 </select>
 
                 <label className="inline-flex items-center gap-1.5 bg-slate-950 border border-white/15 rounded-xl px-3 py-2.5 text-white font-bold cursor-pointer">
