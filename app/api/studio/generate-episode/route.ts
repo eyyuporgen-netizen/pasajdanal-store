@@ -4,14 +4,19 @@ interface GenerateScriptBody {
   topic: string;
   durationSec: number;
   characterFlowUrl?: string;
+  characterPrompt?: string;
 }
 
 export async function POST(req: Request) {
   try {
     const body: GenerateScriptBody = await req.json();
     const topic = (body.topic || "").trim();
-    const durationSec = Math.max(15, Math.min(3600, Number(body.durationSec || 60)));
+    const durationSec = Math.max(
+      15,
+      Math.min(3600, Number(body.durationSec || 60))
+    );
     const characterFlowUrl = (body.characterFlowUrl || "").trim();
+    const characterPrompt = (body.characterPrompt || "").trim();
 
     if (!topic) {
       return NextResponse.json(
@@ -21,11 +26,20 @@ export async function POST(req: Request) {
     }
 
     const avgSceneSec = durationSec <= 90 ? 10 : 15;
-    const sceneCount = Math.max(3, Math.min(48, Math.round(durationSec / avgSceneSec)));
+    const sceneCount = Math.max(
+      3,
+      Math.min(48, Math.round(durationSec / avgSceneSec))
+    );
     const baseSec = Math.floor(durationSec / sceneCount);
     const remainder = durationSec - baseSec * sceneCount;
 
-    const stages = ["Giriş", "Gelişme", "Derinleşme", "Örnek & Uygulama", "Özet"];
+    const stages = [
+      "Giriş",
+      "Gelişme",
+      "Derinleşme",
+      "Örnek & Uygulama",
+      "Özet",
+    ];
 
     const scenes = Array.from({ length: sceneCount }, (_, idx) => {
       const sceneNumber = idx + 1;
@@ -39,16 +53,18 @@ export async function POST(req: Request) {
 
       const dialogue =
         idx === 0
-          ? `"${topic}" konusunu ele alıyoruz. Bu ${durationSec} saniyelik bölümde temel noktaları adım adım inceleyeceğiz.`
+          ? `"${topic}" konusunu ele alıyoruz. Bu ${durationSec} saniyelik bölümde olayları adım adım takip edeceğiz.`
           : idx === sceneCount - 1
-          ? `"${topic}" üzerine konuştuğumuz ana noktaları toparlayalım. Şimdi öğrendiklerimizi kendi akışımıza uygulayabiliriz.`
-          : `${stage} adımı (Sahne ${sceneNumber}): "${topic}" başlığında öne çıkan ${idx}. kritik noktayı ve pratik karşılığını net şekilde değerlendiriyoruz.`;
+          ? `"${topic}" ile ilgili yaşadıklarımızı toparlayalım. Her yeni gün yeni bir öğrenme ve keşif fırsatı sunuyor.`
+          : `${stage} (${sceneNumber}. sahne): "${topic}" akışında ${idx}. anı ve yaşanan gelişmeyi sade ve anlaşılır şekilde aktarıyoruz.`;
 
-      const charRefNote = characterFlowUrl
-        ? `Consistent lead character from reference (${characterFlowUrl}), `
-        : "Consistent lead character, ";
+      const anchorPrefix = characterFlowUrl
+        ? `Consistent character matching reference (${characterFlowUrl}), `
+        : characterPrompt
+        ? `${characterPrompt}, `
+        : "Consistent main character, ";
 
-      const flowVideoPrompt = `${charRefNote}photorealistic cinematic scene for "${topic}", stage: ${stage}, natural movement, expressive speaking posture, smooth camera motion, 16:9 widescreen, no text or subtitles.`;
+      const flowVideoPrompt = `${anchorPrefix}cinematic scene for "${topic}", stage: ${stage}, natural movement, expressive posture, smooth camera motion, 16:9 widescreen, no text or subtitles.`;
 
       return {
         sceneNumber,
@@ -64,7 +80,7 @@ export async function POST(req: Request) {
       topic,
       durationSec,
       sceneCount,
-      title: `${topic} — ${durationSec} sn Video İçeriği`,
+      title: `${topic} — ${durationSec} sn İçerik Metni`,
       scenes,
     });
   } catch (err) {
