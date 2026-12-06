@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import {
   Clock,
   Sparkles,
@@ -13,6 +13,7 @@ import {
   Download,
   CheckCircle2,
   Play,
+  FolderOpen,
 } from "lucide-react";
 
 interface ScriptScene {
@@ -22,6 +23,7 @@ interface ScriptScene {
   dialogue: string;
   flowVideoPrompt: string;
   videoUrl: string;
+  fileName?: string;
 }
 
 const DURATION_PRESETS = [
@@ -30,6 +32,44 @@ const DURATION_PRESETS = [
   { label: "180 sn (3 dk)", value: 180 },
   { label: "480 sn (8 dk)", value: 480 },
 ];
+
+function extractFlowCharacterId(urlOrText: string): string {
+  const clean = (urlOrText || "").trim();
+  if (!clean) return "";
+  const match = clean.match(/character\/([a-zA-Z0-9_-]+)/i);
+  return match ? match[1] : clean;
+}
+
+function isPlayableMediaUrl(url: string): boolean {
+  const clean = (url || "").trim();
+  if (!clean) return false;
+  if (clean.startsWith("blob:") || clean.startsWith("data:video/")) return true;
+  if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(clean)) return true;
+  return false;
+}
+
+function buildScenePromptWithCharacter(params: {
+  topic: string;
+  stage: string;
+  characterPrompt: string;
+  characterFlowUrl: string;
+}): string {
+  const { topic, stage, characterPrompt, characterFlowUrl } = params;
+  const charId = extractFlowCharacterId(characterFlowUrl);
+  const parts: string[] = [];
+
+  if (characterPrompt.trim()) {
+    parts.push(characterPrompt.trim());
+  }
+  if (charId) {
+    parts.push(`keep exact same character identity as Flow character ${charId}`);
+  }
+  parts.push(
+    `scene about "${topic}", stage: ${stage}, natural movement, expressive posture, smooth camera motion, 16:9 widescreen, no text or subtitles`
+  );
+
+  return parts.join(", ");
+}
 
 function buildLocalFallbackScenes(
   topic: string,
@@ -63,20 +103,17 @@ function buildLocalFallbackScenes(
         ? `"${topic}" üzerine anlattıklarımızı toparlayalım. Her yeni gün yeni bir deneyim kazandırıyor.`
         : `${stage} (${sceneNumber}. sahne): "${topic}" akışında ${idx}. sahnedeki gelişmeyi ve yaşanan anı aktarıyoruz.`;
 
-    const anchorPrefix = characterFlowUrl
-      ? `Consistent character matching reference (${characterFlowUrl}), `
-      : characterPrompt
-      ? `${characterPrompt}, `
-      : "Consistent main character, ";
-
-    const flowVideoPrompt = `${anchorPrefix}cinematic scene for "${topic}", stage: ${stage}, natural movement, expressive posture, smooth camera motion, 16:9 widescreen, no text or subtitles.`;
-
     return {
       sceneNumber,
       stage,
       durationSec: sec,
       dialogue,
-      flowVideoPrompt,
+      flowVideoPrompt: buildScenePromptWithCharacter({
+        topic,
+        stage,
+        characterPrompt,
+        characterFlowUrl,
+      }),
       videoUrl: "",
     };
   });
@@ -116,6 +153,8 @@ export default function FlowPipelineStudioPage() {
 
   const [activePreviewIndex, setActivePreviewIndex] = useState<number>(0);
   const [mergedReady, setMergedReady] = useState<boolean>(false);
+  const [autoChainPlay, setAutoChainPlay] = useState<boolean>(true);
+  const playerRef = useRef<HTMLVideoElement | null>(null);
 
   function handleSelectPreset(sec: number) {
     setDurationSec(sec);
@@ -130,15 +169,35 @@ export default function FlowPipelineStudioPage() {
     }
   }
 
+  function refreshPromptsWithCurrentCharacter(
+    sourceScenes: ScriptScene[],
+    currentTopic: string,
+    charPrompt: string,
+    charUrl: string
+  ): ScriptScene[] {
+    return sourceScenes.map((sc) => ({
+      ...sc,
+      flowVideoPrompt: buildScenePromptWithCharacter({
+        topic: currentTopic,
+        stage: sc.stage,
+        characterPrompt: charPrompt,
+        characterFlowUrl: charUrl,
+      }),
+    }));
+  }
+
   async function runContentAgent(
     targetTopic: string,
     targetDuration: number,
-    overrideCharPrompt?: string
+    overrideCharPrompt?: string,
+    overrideCharUrl?: string
   ) {
     const cleanTopic = targetTopic.trim();
     if (!cleanTopic) return;
 
     const activeCharPrompt = overrideCharPrompt ?? characterPrompt;
+    const activeCharUrl = overrideCharUrl ?? characterFlowUrl;
+
     setLoadingScript(true);
     setErrorMessage(null);
     setMergedReady(false);
@@ -150,56 +209,68 @@ export default function FlowPipelineStudioPage() {
         body: JSON.stringify({
           topic: cleanTopic,
           durationSec: targetDuration,
-          characterFlowUrl: characterFlowUrl.trim(),
+          characterFlowUrl: activeCharUrl.trim(),
           characterPrompt: activeCharPrompt,
         }),
       });
 
-      if (!res.ok) {
-        const fallbackScenes = buildLocalFallbackScenes(
-          cleanTopic,
-          targetDuration,
-          activeCharPrompt,
-          characterFlowUrl.trim()
-        );
-        setScriptTitle(`${cleanTopic} — ${targetDuration} sn İçerik Metni`);
-        setScenes(fallbackScenes);
-        setActivePreviewIndex(0);
-        setStatusMessage(
-          `Yerel metin agentı devreye girdi: ${targetDuration} sn için ${fallbackScenes.length} sahne hazırlandı.`
-        );
-        return;
-      }
-
-      const data = await res.json();
-      const nextScenes: ScriptScene[] = Array.isArray(data.scenes)
-        ? data.scenes
+      const rawScenes: ScriptScene[] = res.ok
+        ? ((await res.json().catch(() => ({}))).scenes as ScriptScene[]) ||
+          buildLocalFallbackScenes(
+            cleanTopic,
+            targetDuration,
+            activeCharPrompt,
+            activeCharUrl.trim()
+          )
         : buildLocalFallbackScenes(
             cleanTopic,
             targetDuration,
             activeCharPrompt,
-            characterFlowUrl.trim()
+            activeCharUrl.trim()
           );
 
-      setScriptTitle(data.title || `${cleanTopic} — ${targetDuration} sn İçerik Metni`);
-      setScenes(nextScenes);
+      // Mevcut sahnelere girilmiş videoUrl / fileName varsa koru ve karakter linkiyle promptları güncelle
+      setScenes((prevScenes) => {
+        const prevMap = new Map(prevScenes.map((p) => [p.sceneNumber, p]));
+        const merged = rawScenes.map((sc) => {
+          const existing = prevMap.get(sc.sceneNumber);
+          return {
+            ...sc,
+            videoUrl: existing?.videoUrl || sc.videoUrl || "",
+            fileName: existing?.fileName || sc.fileName,
+            flowVideoPrompt: buildScenePromptWithCharacter({
+              topic: cleanTopic,
+              stage: sc.stage,
+              characterPrompt: activeCharPrompt,
+              characterFlowUrl: activeCharUrl.trim(),
+            }),
+          };
+        });
+        return merged;
+      });
+
+      setScriptTitle(`${cleanTopic} — ${targetDuration} sn İçerik Metni`);
       setActivePreviewIndex(0);
+
+      const charId = extractFlowCharacterId(activeCharUrl);
       setStatusMessage(
-        `${targetDuration} saniyelik süreye göre "${cleanTopic}" için ${nextScenes.length} sahnelik içerik metni hazırlandı.`
+        charId
+          ? `Karakter referansı (${charId.slice(
+              0,
+              12
+            )}...) ve ${targetDuration} sn süreye göre sahne promptları güncellendi.`
+          : `${targetDuration} saniyelik süreye göre "${cleanTopic}" için içerik metni hazırlandı.`
       );
     } catch {
-      const fallbackScenes = buildLocalFallbackScenes(
+      const fallback = buildLocalFallbackScenes(
         cleanTopic,
         targetDuration,
         activeCharPrompt,
-        characterFlowUrl.trim()
+        activeCharUrl.trim()
       );
       setScriptTitle(`${cleanTopic} — ${targetDuration} sn İçerik Metni`);
-      setScenes(fallbackScenes);
+      setScenes(fallback);
       setActivePreviewIndex(0);
-      setStatusMessage(
-        `Yerel metin agentı ile ${targetDuration} sn için ${fallbackScenes.length} sahne oluşturuldu.`
-      );
     } finally {
       setLoadingScript(false);
     }
@@ -210,17 +281,40 @@ export default function FlowPipelineStudioPage() {
     const suggested = suggestCharacterPromptFromTopic(val);
     setCharacterPrompt(suggested);
     if (val.trim().length >= 4) {
-      runContentAgent(val, durationSec, suggested);
+      runContentAgent(val, durationSec, suggested, characterFlowUrl);
     }
+  }
+
+  function handleCharacterUrlChange(val: string) {
+    setCharacterFlowUrl(val);
+    setScenes((prev) =>
+      refreshPromptsWithCurrentCharacter(prev, topic.trim(), characterPrompt, val)
+    );
   }
 
   function handleSceneVideoUrlChange(sceneNumber: number, url: string) {
     setScenes((prev) =>
       prev.map((sc) =>
-        sc.sceneNumber === sceneNumber ? { ...sc, videoUrl: url } : sc
+        sc.sceneNumber === sceneNumber
+          ? { ...sc, videoUrl: url, fileName: undefined }
+          : sc
       )
     );
     setMergedReady(false);
+  }
+
+  function handleSceneVideoFileSelect(sceneNumber: number, file?: File | null) {
+    if (!file) return;
+    const blobUrl = URL.createObjectURL(file);
+    setScenes((prev) =>
+      prev.map((sc) =>
+        sc.sceneNumber === sceneNumber
+          ? { ...sc, videoUrl: blobUrl, fileName: file.name }
+          : sc
+      )
+    );
+    setMergedReady(false);
+    setStatusMessage(`Sahne #${sceneNumber} için "${file.name}" dosyası bağlandı.`);
   }
 
   async function handleCopyText(text: string, key: string) {
@@ -243,8 +337,15 @@ export default function FlowPipelineStudioPage() {
     setMergedReady(true);
     setActivePreviewIndex(0);
     setStatusMessage(
-      `İçerik birleştirme hazır: ${scenes.length} sahne sıralandı (${linkedScenesCount} sahnede video linki bağlı).`
+      `Birleştirme akışı hazır: ${scenes.length} sahne sıralandı (${linkedScenesCount}/${scenes.length} sahnede video bağlı).`
     );
+  }
+
+  function handlePlayerEnded() {
+    if (!autoChainPlay) return;
+    if (activePreviewIndex < scenes.length - 1) {
+      setActivePreviewIndex((idx) => idx + 1);
+    }
   }
 
   function handleExportPackage() {
@@ -256,6 +357,7 @@ export default function FlowPipelineStudioPage() {
       character: {
         prompt: characterPrompt,
         flowUrl: characterFlowUrl.trim(),
+        flowCharacterId: extractFlowCharacterId(characterFlowUrl),
       },
       mergedReady,
       scenes,
@@ -275,6 +377,8 @@ export default function FlowPipelineStudioPage() {
   }
 
   const currentPreviewScene = scenes[activePreviewIndex] || null;
+  const currentVideoTrimmed = currentPreviewScene?.videoUrl.trim() || "";
+  const currentCanPlay = isPlayableMediaUrl(currentVideoTrimmed);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -289,7 +393,7 @@ export default function FlowPipelineStudioPage() {
                 Google Flow Destekli Video İçerik Stüdyosu
               </h1>
               <p className="text-[11px] text-slate-400">
-                Süre → Konu & İçerik Metni Agentı → Flow Karakter Linki → Sahne Video Linkleri → Birleştirme
+                Süre → Konu & İçerik Metni Agentı → Flow Karakter Referansı → Sahne Video Bağlama → Sıralı Birleştirme
               </p>
             </div>
           </div>
@@ -362,9 +466,7 @@ export default function FlowPipelineStudioPage() {
                 className="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-black px-4 py-2.5 rounded-xl transition"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>
-                  {loadingScript ? "Yazılıyor..." : "Metni Oluştur"}
-                </span>
+                <span>{loadingScript ? "Yazılıyor..." : "Metni Oluştur"}</span>
               </button>
             </div>
           </div>
@@ -374,7 +476,7 @@ export default function FlowPipelineStudioPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sky-300 font-black text-sm">
               <UserCheck className="w-4 h-4" />
-              <span>2. Karakter Hazırlığı (Google Flow Linki ile)</span>
+              <span>2. Karakter Hazırlığı (Google Flow Karakter Linki ile)</span>
             </div>
             <button
               type="button"
@@ -407,8 +509,8 @@ export default function FlowPipelineStudioPage() {
             <input
               type="url"
               value={characterFlowUrl}
-              onChange={(e) => setCharacterFlowUrl(e.target.value)}
-              placeholder="Google Flow'da ürettiğiniz karakter görsel/video linkini yapıştırın..."
+              onChange={(e) => handleCharacterUrlChange(e.target.value)}
+              placeholder="https://flow.google.com/project/.../character/..."
               className="flex-1 min-w-[220px] bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-white outline-none focus:border-sky-400"
             />
             {topic.trim() && (
@@ -421,6 +523,9 @@ export default function FlowPipelineStudioPage() {
               </button>
             )}
           </div>
+          <p className="text-[11px] text-slate-400">
+            Not: Google Flow karakter sayfası linki sahne promptlarına karakter tutarlılık referansı olarak eklenir; video oynatıcıya doğrudan oynatılacak video dosyası (.mp4/.webm) veya medya linki bağlanmalıdır.
+          </p>
         </section>
 
         {errorMessage && (
@@ -442,12 +547,21 @@ export default function FlowPipelineStudioPage() {
               <div>
                 <h2 className="text-sm font-black text-white">{scriptTitle}</h2>
                 <p className="text-[11px] text-slate-400">
-                  {scenes.length} Sahne • Toplam {durationSec} sn • Bağlı Video Linki:{" "}
+                  {scenes.length} Sahne • Toplam {durationSec} sn • Bağlı Video:{" "}
                   {linkedScenesCount}/{scenes.length}
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-slate-200 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoChainPlay}
+                    onChange={(e) => setAutoChainPlay(e.target.checked)}
+                    className="accent-violet-400"
+                  />
+                  <span>Sıralı Otomatik Geçiş</span>
+                </label>
                 <button
                   type="button"
                   onClick={handleMergeContents}
@@ -500,17 +614,27 @@ export default function FlowPipelineStudioPage() {
                   </div>
                 </div>
 
-                {currentPreviewScene.videoUrl.trim() ? (
+                {currentCanPlay ? (
                   <video
-                    key={currentPreviewScene.videoUrl}
+                    ref={playerRef}
+                    key={`${currentPreviewScene.sceneNumber}-${currentVideoTrimmed}`}
                     controls
+                    autoPlay={autoChainPlay}
                     playsInline
-                    src={currentPreviewScene.videoUrl.trim()}
+                    onEnded={handlePlayerEnded}
+                    src={currentVideoTrimmed}
                     className="w-full max-h-96 rounded-xl bg-black border border-white/10"
                   />
                 ) : (
-                  <div className="rounded-xl bg-slate-950 border border-white/10 p-6 text-center text-slate-400">
-                    Bu sahne için henüz video linki eklenmedi. Aşağıdaki sahne kartından link ekleyebilirsiniz.
+                  <div className="rounded-xl bg-slate-950 border border-white/10 p-6 text-center text-slate-400 space-y-1">
+                    <p>
+                      Bu sahne için oynatılabilir bir video dosyası veya (.mp4/.webm) video linki henüz bağlanmadı.
+                    </p>
+                    {currentVideoTrimmed && (
+                      <p className="text-[11px] text-amber-300/90">
+                        Girilen adres: {currentVideoTrimmed} (web sayfa linkleri doğrudan oynatılamaz; video dosyası seçin veya doğrudan video URL girin)
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -572,21 +696,37 @@ export default function FlowPipelineStudioPage() {
 
                   <div className="space-y-1.5">
                     <label className="block text-[11px] font-bold text-emerald-300">
-                      Sahne Video Linki (Google Flow)
+                      Sahne Video Linki veya Dosyası{" "}
+                      {sc.fileName ? `(${sc.fileName})` : ""}
                     </label>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
-                        type="url"
-                        value={sc.videoUrl}
+                        type="text"
+                        value={sc.fileName ? sc.fileName : sc.videoUrl}
                         onChange={(e) =>
                           handleSceneVideoUrlChange(
                             sc.sceneNumber,
                             e.target.value
                           )
                         }
-                        placeholder="https://... video linkini yapıştırın"
-                        className="flex-1 bg-slate-950 border border-white/15 rounded-lg px-3 py-1.5 text-white outline-none focus:border-emerald-400"
+                        placeholder="https://...mp4 veya dosya seçin"
+                        className="flex-1 min-w-[140px] bg-slate-950 border border-white/15 rounded-lg px-3 py-1.5 text-white outline-none focus:border-emerald-400"
                       />
+                      <label className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer">
+                        <FolderOpen className="w-3 h-3" />
+                        <span>Dosya</span>
+                        <input
+                          type="file"
+                          accept="video/*"
+                          onChange={(e) =>
+                            handleSceneVideoFileSelect(
+                              sc.sceneNumber,
+                              e.target.files?.[0]
+                            )
+                          }
+                          className="hidden"
+                        />
+                      </label>
                       <button
                         type="button"
                         onClick={() => {
