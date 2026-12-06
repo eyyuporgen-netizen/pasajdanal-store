@@ -26,10 +26,12 @@ export interface YoutubePublishResult {
 }
 
 export interface YoutubeCoppaPublishInput {
-  episode_code: string;
+  episode_code?: string;
+  episodeCode?: string;
   theme: StudioTheme;
   topic: string;
   title_tr?: string;
+  titleTr?: string;
   scenes?: Array<{
     scene_number: number;
     act_name: string;
@@ -57,7 +59,15 @@ export interface GeneratedScene {
 
 export interface EpisodeOrchestratorResult {
   episodeCode: string;
+  titleTr: string;
+  synopsisTr: string;
   totalDurationSec: number;
+  youtubeCompliance: {
+    madeForKids: boolean;
+    coppaCompliant: boolean;
+    privacyStatus: string;
+  };
+  agentPipeline: string[];
   project: {
     title_tr: string;
     synopsis_tr: string;
@@ -168,6 +178,7 @@ export async function runEpisodeOrchestratorAgent(params: {
   age_group?: string;
   target_duration_sec?: number;
   target_languages?: StudioLang[];
+  targetLanguages?: StudioLang[];
 }): Promise<EpisodeOrchestratorResult> {
   const { theme, topic } = params;
   const totalScenes = 48;
@@ -240,12 +251,29 @@ export async function runEpisodeOrchestratorAgent(params: {
   }
 
   const codeNum = Math.floor(100000 + Math.random() * 900000);
+  const episodeCode = `EP-3D-${codeNum}`;
+  const titleTr = topic;
+  const synopsisTr = `Çınar ve Pıtırcık ile "${theme}" temasında "${topic}" sorusunu adım adım keşfeden 48 sahnelik 3D çocuk animasyonu.`;
+
   return {
-    episodeCode: `EP-3D-${codeNum}`,
+    episodeCode,
+    titleTr,
+    synopsisTr,
     totalDurationSec,
+    youtubeCompliance: {
+      madeForKids: true,
+      coppaCompliant: true,
+      privacyStatus: "private",
+    },
+    agentPipeline: [
+      "ScenarioOrchestratorAgent",
+      "UniqueDialogueAgent",
+      "Nature3DEnvironmentAgent",
+      "CoppaComplianceAgent",
+    ],
     project: {
-      title_tr: topic,
-      synopsis_tr: `Çınar ve Pıtırcık ile "${theme}" temasında "${topic}" sorusunu adım adım keşfeden 48 sahnelik 3D çocuk animasyonu.`,
+      title_tr: titleTr,
+      synopsis_tr: synopsisTr,
     },
     scenes,
   };
@@ -288,9 +316,10 @@ export async function runYoutubeCoppaPublishAgent(
     );
   }
 
+  const epCode = input.episode_code || input.episodeCode || "STUDIO";
   const randomSuffix = Math.floor(10000 + Math.random() * 90000);
   return {
-    draftId: `YT-COPPA-DRAFT-${input.episode_code}-${randomSuffix}`,
+    draftId: `YT-COPPA-DRAFT-${epCode}-${randomSuffix}`,
     publishMode: "STUDIO_DRAFT_PACKAGE",
     privacyStatus: "private",
     madeForKids: true,
