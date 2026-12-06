@@ -31,27 +31,89 @@ const DURATION_PRESETS = [
   { label: "480 sn (8 dk)", value: 480 },
 ];
 
+function buildLocalFallbackScenes(
+  topic: string,
+  durationSec: number,
+  characterPrompt: string,
+  characterFlowUrl: string
+): ScriptScene[] {
+  const avgSceneSec = durationSec <= 90 ? 10 : 15;
+  const sceneCount = Math.max(
+    3,
+    Math.min(48, Math.round(durationSec / avgSceneSec))
+  );
+  const baseSec = Math.floor(durationSec / sceneCount);
+  const remainder = durationSec - baseSec * sceneCount;
+  const stages = ["Giriş", "Gelişme", "Derinleşme", "Örnek & Uygulama", "Özet"];
+
+  return Array.from({ length: sceneCount }, (_, idx) => {
+    const sceneNumber = idx + 1;
+    const sec = baseSec + (idx < remainder ? 1 : 0);
+    const stage =
+      idx === 0
+        ? "Giriş"
+        : idx === sceneCount - 1
+        ? "Özet"
+        : stages[1 + (idx % 3)];
+
+    const dialogue =
+      idx === 0
+        ? `"${topic}" konusunu ele alıyoruz. Bu ${durationSec} saniyelik bölümde hikâyeyi adım adım takip edeceğiz.`
+        : idx === sceneCount - 1
+        ? `"${topic}" üzerine anlattıklarımızı toparlayalım. Her yeni gün yeni bir deneyim kazandırıyor.`
+        : `${stage} (${sceneNumber}. sahne): "${topic}" akışında ${idx}. sahnedeki gelişmeyi ve yaşanan anı aktarıyoruz.`;
+
+    const anchorPrefix = characterFlowUrl
+      ? `Consistent character matching reference (${characterFlowUrl}), `
+      : characterPrompt
+      ? `${characterPrompt}, `
+      : "Consistent main character, ";
+
+    const flowVideoPrompt = `${anchorPrefix}cinematic scene for "${topic}", stage: ${stage}, natural movement, expressive posture, smooth camera motion, 16:9 widescreen, no text or subtitles.`;
+
+    return {
+      sceneNumber,
+      stage,
+      durationSec: sec,
+      dialogue,
+      flowVideoPrompt,
+      videoUrl: "",
+    };
+  });
+}
+
+function suggestCharacterPromptFromTopic(topicText: string): string {
+  const lower = topicText.toLowerCase();
+  if (
+    lower.includes("okul") ||
+    lower.includes("ilkokul") ||
+    lower.includes("yaşında") ||
+    lower.includes("çocuk") ||
+    lower.includes("hikaye") ||
+    lower.includes("hikâye")
+  ) {
+    return "Consistent 8-year-old primary school boy character, friendly expression, neat casual school outfit, natural movement, 16:9 widescreen, no text or subtitles";
+  }
+  return "Photorealistic cinematic lead character, salt-and-pepper hair and trimmed beard, cream knit sweater under dark brown leather jacket, natural expression, 16:9 widescreen, no text or subtitles";
+}
+
 export default function FlowPipelineStudioPage() {
-  // 1. Önce süre, sonra manuel konu
   const [durationSec, setDurationSec] = useState<number>(60);
   const [customDurationInput, setCustomDurationInput] = useState<string>("60");
   const [topic, setTopic] = useState<string>("");
 
-  // 2. İçerik metni AI agent çıktısı
   const [loadingScript, setLoadingScript] = useState<boolean>(false);
   const [scriptTitle, setScriptTitle] = useState<string>("");
   const [scenes, setScenes] = useState<ScriptScene[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // 3. Google Flow karakter hazırlığı ve linki
   const [characterPrompt, setCharacterPrompt] = useState<string>(
-    "Photorealistic cinematic lead character, salt-and-pepper hair and trimmed beard, cream knit sweater under dark brown leather jacket, natural expression, 16:9, no text"
+    suggestCharacterPromptFromTopic("")
   );
   const [characterFlowUrl, setCharacterFlowUrl] = useState<string>("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // 5. Birleştirme ve önizleme durumu
   const [activePreviewIndex, setActivePreviewIndex] = useState<number>(0);
   const [mergedReady, setMergedReady] = useState<boolean>(false);
 
@@ -68,10 +130,15 @@ export default function FlowPipelineStudioPage() {
     }
   }
 
-  async function runContentAgent(targetTopic: string, targetDuration: number) {
+  async function runContentAgent(
+    targetTopic: string,
+    targetDuration: number,
+    overrideCharPrompt?: string
+  ) {
     const cleanTopic = targetTopic.trim();
     if (!cleanTopic) return;
 
+    const activeCharPrompt = overrideCharPrompt ?? characterPrompt;
     setLoadingScript(true);
     setErrorMessage(null);
     setMergedReady(false);
@@ -84,25 +151,55 @@ export default function FlowPipelineStudioPage() {
           topic: cleanTopic,
           durationSec: targetDuration,
           characterFlowUrl: characterFlowUrl.trim(),
+          characterPrompt: activeCharPrompt,
         }),
       });
 
-      const data = await res.json();
       if (!res.ok) {
-        setErrorMessage(data?.error || "İçerik metni oluşturulamadı.");
+        const fallbackScenes = buildLocalFallbackScenes(
+          cleanTopic,
+          targetDuration,
+          activeCharPrompt,
+          characterFlowUrl.trim()
+        );
+        setScriptTitle(`${cleanTopic} — ${targetDuration} sn İçerik Metni`);
+        setScenes(fallbackScenes);
+        setActivePreviewIndex(0);
+        setStatusMessage(
+          `Yerel metin agentı devreye girdi: ${targetDuration} sn için ${fallbackScenes.length} sahne hazırlandı.`
+        );
         return;
       }
 
-      setScriptTitle(data.title || cleanTopic);
-      setScenes(Array.isArray(data.scenes) ? data.scenes : []);
+      const data = await res.json();
+      const nextScenes: ScriptScene[] = Array.isArray(data.scenes)
+        ? data.scenes
+        : buildLocalFallbackScenes(
+            cleanTopic,
+            targetDuration,
+            activeCharPrompt,
+            characterFlowUrl.trim()
+          );
+
+      setScriptTitle(data.title || `${cleanTopic} — ${targetDuration} sn İçerik Metni`);
+      setScenes(nextScenes);
       setActivePreviewIndex(0);
       setStatusMessage(
-        `${targetDuration} saniyelik süreye göre "${cleanTopic}" için ${
-          data.scenes?.length || 0
-        } sahnelik içerik metni hazırlandı.`
+        `${targetDuration} saniyelik süreye göre "${cleanTopic}" için ${nextScenes.length} sahnelik içerik metni hazırlandı.`
       );
     } catch {
-      setErrorMessage("İçerik metni servisine ulaşılamadı.");
+      const fallbackScenes = buildLocalFallbackScenes(
+        cleanTopic,
+        targetDuration,
+        activeCharPrompt,
+        characterFlowUrl.trim()
+      );
+      setScriptTitle(`${cleanTopic} — ${targetDuration} sn İçerik Metni`);
+      setScenes(fallbackScenes);
+      setActivePreviewIndex(0);
+      setStatusMessage(
+        `Yerel metin agentı ile ${targetDuration} sn için ${fallbackScenes.length} sahne oluşturuldu.`
+      );
     } finally {
       setLoadingScript(false);
     }
@@ -110,8 +207,10 @@ export default function FlowPipelineStudioPage() {
 
   function handleTopicChange(val: string) {
     setTopic(val);
+    const suggested = suggestCharacterPromptFromTopic(val);
+    setCharacterPrompt(suggested);
     if (val.trim().length >= 4) {
-      runContentAgent(val, durationSec);
+      runContentAgent(val, durationSec, suggested);
     }
   }
 
@@ -207,7 +306,6 @@ export default function FlowPipelineStudioPage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6 text-xs">
-        {/* ADIM 1: ÖNCE SÜRE, SONRA MANUEL KONU */}
         <section className="rounded-2xl bg-slate-900 border border-white/10 p-5 space-y-4">
           <div className="flex items-center gap-2 text-amber-300 font-black text-sm">
             <Clock className="w-4 h-4" />
@@ -254,7 +352,7 @@ export default function FlowPipelineStudioPage() {
                 type="text"
                 value={topic}
                 onChange={(e) => handleTopicChange(e.target.value)}
-                placeholder="Örn: E-ticarette müşteri güveni nasıl artırılır?"
+                placeholder="Örn: Selami'nin okul maceraları hakkında bir kısa hikaye..."
                 className="flex-1 bg-slate-950 border border-white/15 rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-amber-400"
               />
               <button
@@ -272,7 +370,6 @@ export default function FlowPipelineStudioPage() {
           </div>
         </section>
 
-        {/* ADIM 2: GOOGLE FLOW KARAKTER HAZIRLIK VE LİNKİ */}
         <section className="rounded-2xl bg-slate-900 border border-white/10 p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sky-300 font-black text-sm">
@@ -339,7 +436,6 @@ export default function FlowPipelineStudioPage() {
           </div>
         )}
 
-        {/* ADIM 3 & 4: İÇERİK METNİ VE SAHNE VİDEO LİNKLERİ */}
         {scenes.length > 0 && (
           <section className="space-y-4">
             <div className="rounded-2xl bg-slate-900 border border-white/10 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -371,7 +467,6 @@ export default function FlowPipelineStudioPage() {
               </div>
             </div>
 
-            {/* BİRLEŞTİRİLMİŞ AKIS OYNATICI */}
             {mergedReady && currentPreviewScene && (
               <div className="rounded-2xl bg-slate-900 border border-violet-400/35 p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -425,7 +520,6 @@ export default function FlowPipelineStudioPage() {
               </div>
             )}
 
-            {/* SAHNE KARTLARI */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {scenes.map((sc) => (
                 <div
