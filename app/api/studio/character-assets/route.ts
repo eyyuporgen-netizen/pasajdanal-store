@@ -1,5 +1,59 @@
 import { NextResponse } from "next/server";
 
+const GEMINI_IMAGE_MODELS = [
+  "gemini-2.5-flash-image",
+  "gemini-2.0-flash-exp-image-generation",
+];
+
+async function generateImageWithGemini(
+  apiKey: string,
+  prompt: string
+): Promise<{ base64: string; mimeType: string } | { error: string }> {
+  let lastError = "Görsel üretilemedi.";
+
+  for (const model of GEMINI_IMAGE_MODELS) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseModalities: ["IMAGE", "TEXT"],
+            },
+          }),
+        }
+      );
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        lastError = data?.error?.message || `${model} yanıt vermedi (${res.status}).`;
+        continue;
+      }
+
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
+        const inline = part?.inlineData || part?.inline_data;
+        if (inline?.data) {
+          return {
+            base64: inline.data,
+            mimeType: inline.mimeType || inline.mime_type || "image/png",
+          };
+        }
+      }
+
+      lastError = `${model} yanıtında görsel verisi bulunamadı.`;
+    } catch (err) {
+      lastError = `${model} çağrı hatası: ${String(err)}`;
+    }
+  }
+
+  return { error: lastError };
+}
+
 export async function POST(req: Request) {
   try {
     const { theme, topic, characters } = await req.json();
@@ -18,40 +72,21 @@ export async function POST(req: Request) {
         : ["cinar", "pitircik"];
 
     const prompts: Record<"cinar" | "pitircik", string> = {
-      cinar: `3D Pixar and Disney animation movie style character portrait of Cinar, an energetic 8-year-old Turkish boy explorer with messy brown hair, big expressive hazel eyes, warm smile, wearing a red adventure hoodie and small backpack, soft volumetric sunlight, enchanted forest meadow bokeh background, ultra detailed 3D render, 8k, no text`,
-      pitircik: `3D Pixar and Disney animation movie style character portrait of Pitircik, a cute glowing friendly little nature spirit companion with big sparkling cyan eyes, cute round luminous body and tiny leaf antenna, floating gently in a magical sunlit meadow, ultra detailed 3D render, 8k, no text`,
+      cinar:
+        "Generate a 3D Pixar and Disney style animated movie character portrait of Cinar, an energetic 8-year-old boy explorer with messy brown hair, big expressive hazel eyes, warm friendly smile, wearing a red adventure hoodie and small backpack, soft sunlit meadow bokeh background, high detail 3D CGI render, no text.",
+      pitircik:
+        "Generate a 3D Pixar and Disney style animated movie character portrait of Pitircik, a cute glowing round nature spirit companion with big sparkling cyan eyes and a tiny leaf antenna, floating gently in a sunlit magical meadow, high detail 3D CGI render, no text.",
     };
 
     const assets = [];
 
     for (const key of targets) {
-      const prompt = `${prompts[key]}. Episode theme: ${theme}, topic: ${topic}`;
+      const fullPrompt = `${prompts[key]} Theme: ${theme || "Doğa & Hayvanlar"}, Topic: ${topic || "Macera"}.`;
+      const result = await generateImageWithGemini(apiKey, fullPrompt);
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            instances: [{ prompt }],
-            parameters: {
-              sampleCount: 1,
-              aspectRatio: "1:1",
-            },
-          }),
-        }
-      );
-
-      const data = await res.json();
-      const b64 = data?.predictions?.[0]?.bytesBase64Encoded;
-
-      if (!b64) {
+      if ("error" in result) {
         return NextResponse.json(
-          {
-            error:
-              data?.error?.message ||
-              "Imagen 3 görsel üretemedi. API kotanızı veya model erişimini kontrol edin.",
-          },
+          { error: `Karakter Görsel Agentı hatası: ${result.error}` },
           { status: 502 }
         );
       }
@@ -60,9 +95,9 @@ export async function POST(req: Request) {
         characterKey: key,
         promptSummary:
           key === "cinar"
-            ? "Çınar • 3D Pixar Macera Kaşifi (Imagen 3 Render)"
-            : "Pıtırcık • 3D Işıltılı Doğa Dostu (Imagen 3 Render)",
-        imageUrl: `data:image/png;base64,${b64}`,
+            ? "Çınar • 3D Pixar Macera Kaşifi (Gemini 3D Render)"
+            : "Pıtırcık • 3D Işıltılı Doğa Dostu (Gemini 3D Render)",
+        imageUrl: `data:${result.mimeType};base64,${result.base64}`,
       });
     }
 
