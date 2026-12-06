@@ -39,6 +39,32 @@ export interface YoutubeCoppaPublishInput {
   }>;
 }
 
+export interface GeneratedScene {
+  scene_number: number;
+  act_name: "Hook" | "Problem" | "Discovery" | "Quiz" | "Summary";
+  duration_sec: number;
+  speaker: "Çınar" | "Pıtırcık";
+  dialogue_tr: string;
+  on_screen_concept_tr: string;
+  visual_prompt_3d: string;
+  camera_note: string;
+  sfx_note: string;
+  translations: Record<
+    "en" | "de" | "ar",
+    { dialogue: string; concept: string }
+  >;
+}
+
+export interface EpisodeOrchestratorResult {
+  episodeCode: string;
+  totalDurationSec: number;
+  project: {
+    title_tr: string;
+    synopsis_tr: string;
+  };
+  scenes: GeneratedScene[];
+}
+
 export const STUDIO_CHARACTERS: Record<
   "cinar" | "pitircik",
   StudioCharacterInfo
@@ -131,8 +157,98 @@ export function buildUniqueSceneDialogueTr(params: {
       ? cinarPool[actName] || cinarPool.Discovery
       : pitircikPool[actName] || pitircikPool.Discovery;
 
-  const baseLine = activePool[(Math.max(1, sceneNumber) - 1) % activePool.length];
+  const baseLine =
+    activePool[(Math.max(1, sceneNumber) - 1) % activePool.length];
   return `Sahne ${sceneNumber}: ${baseLine}`;
+}
+
+export async function runEpisodeOrchestratorAgent(params: {
+  theme: StudioTheme;
+  topic: string;
+  age_group?: string;
+  target_duration_sec?: number;
+  target_languages?: StudioLang[];
+}): Promise<EpisodeOrchestratorResult> {
+  const { theme, topic } = params;
+  const totalScenes = 48;
+  const totalDurationSec = Number(params.target_duration_sec || 480);
+  const perSceneSec = Math.max(8, Math.round(totalDurationSec / totalScenes));
+
+  const acts: Array<GeneratedScene["act_name"]> = [
+    "Hook",
+    "Problem",
+    "Discovery",
+    "Quiz",
+    "Summary",
+  ];
+
+  const natureEnvironments = [
+    "sunlit wildflower meadow with golden sunbeams, towering pine trees, and buzzing bees",
+    "crystal clear forest stream with moss-covered stones, dragonflies, and lush ferns",
+    "colorful orchard in spring breeze with blooming blossoms and fluttering butterflies",
+    "warm golden-hour hill overlooking a vibrant valley and distant mountains",
+  ];
+
+  const scenes: GeneratedScene[] = [];
+
+  for (let i = 1; i <= totalScenes; i++) {
+    const actIndex = Math.min(
+      acts.length - 1,
+      Math.floor(((i - 1) / totalScenes) * acts.length)
+    );
+    const act_name = acts[actIndex];
+    const speaker: "Çınar" | "Pıtırcık" = i % 2 === 1 ? "Çınar" : "Pıtırcık";
+    const env = natureEnvironments[(i - 1) % natureEnvironments.length];
+
+    const dialogue_tr = buildUniqueSceneDialogueTr({
+      sceneNumber: i,
+      totalScenes,
+      actName: act_name,
+      topic,
+      theme,
+      speaker,
+    });
+
+    scenes.push({
+      scene_number: i,
+      act_name,
+      duration_sec: perSceneSec,
+      speaker,
+      dialogue_tr,
+      on_screen_concept_tr: `${act_name} Adımı ${i}/${totalScenes} — ${topic}`,
+      visual_prompt_3d: `3D Pixar-style family animation in ${env}. 8-year-old boy Cinar in a red hoodie and backpack walking and gesturing expressively alongside glowing round green nature buddy Pitircik. Rich natural depth of field, warm lighting, no text.`,
+      camera_note:
+        i % 2 === 0
+          ? "Akıcı orta plan takip kamerası"
+          : "Güneş ışığıyla zengin derinlik kaydırması",
+      sfx_note: "Doğal rüzgar, kuş cıvıltıları ve yumuşak marimba fon",
+      translations: {
+        en: {
+          dialogue: dialogue_tr,
+          concept: `${act_name} Step ${i}/${totalScenes} — ${topic}`,
+        },
+        de: {
+          dialogue: dialogue_tr,
+          concept: `${act_name} Schritt ${i}/${totalScenes} — ${topic}`,
+        },
+        ar: {
+          dialogue: dialogue_tr,
+          concept: `${act_name} ${i}/${totalScenes} — ${topic}`,
+        },
+      },
+    });
+  }
+
+  const codeNum = Math.floor(100000 + Math.random() * 900000);
+  return {
+    episodeCode: `EP-3D-${codeNum}`,
+    totalDurationSec,
+    project: {
+      title_tr: topic,
+      synopsis_tr: `Çınar ve Pıtırcık ile "${theme}" temasında "${topic}" sorusunu adım adım keşfeden 48 sahnelik 3D çocuk animasyonu.`,
+    },
+    scenes,
+  };
 }
 
 function formatChapterTimestamp(totalSeconds: number): string {
