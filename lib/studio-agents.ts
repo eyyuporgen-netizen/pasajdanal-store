@@ -12,20 +12,43 @@ export interface StudioCharacterInfo {
   voiceToneTr: string;
 }
 
+export interface YoutubeChapter {
+  timestamp: string;
+  label: string;
+}
+
 export interface YoutubePublishResult {
   draftId: string;
   publishMode: string;
   privacyStatus: string;
   madeForKids: boolean;
-  chapters: Array<{ timestamp: string; label: string }>;
+  chapters: YoutubeChapter[];
 }
 
-export const STUDIO_CHARACTERS: Record<"cinar" | "pitircik", StudioCharacterInfo> = {
+export interface YoutubeCoppaPublishInput {
+  episode_code: string;
+  theme: StudioTheme;
+  topic: string;
+  title_tr?: string;
+  scenes?: Array<{
+    scene_number: number;
+    act_name: string;
+    duration_sec: number;
+    speaker: string;
+    dialogue_tr: string;
+  }>;
+}
+
+export const STUDIO_CHARACTERS: Record<
+  "cinar" | "pitircik",
+  StudioCharacterInfo
+> = {
   cinar: {
     key: "cinar",
     name: "Çınar",
     role: "8 yaşında meraklı, enerjik ve gözlemci çocuk kaşif",
-    voiceToneTr: "Enerjik, meraklı ve çocuklarla sohbet eden 8 yaş erkek çocuk sesi",
+    voiceToneTr:
+      "Enerjik, meraklı ve çocuklarla sohbet eden 8 yaş erkek çocuk sesi",
   },
   pitircik: {
     key: "pitircik",
@@ -38,10 +61,10 @@ export const STUDIO_CHARACTERS: Record<"cinar" | "pitircik", StudioCharacterInfo
 export function buildUniqueSceneDialogueTr(params: {
   sceneNumber: number;
   totalScenes: number;
-  actName: "Hook" | "Problem" | "Discovery" | "Quiz" | "Summary";
+  actName: "Hook" | "Problem" | "Discovery" | "Quiz" | "Summary" | string;
   topic: string;
   theme: StudioTheme;
-  speaker: "Çınar" | "Pıtırcık";
+  speaker: "Çınar" | "Pıtırcık" | string;
 }): string {
   const { sceneNumber, actName, topic, theme, speaker } = params;
 
@@ -103,7 +126,58 @@ export function buildUniqueSceneDialogueTr(params: {
     ],
   };
 
-  const list = speaker === "Çınar" ? cinarPool[actName] : pitircikPool[actName];
-  const baseLine = list[(sceneNumber - 1) % list.length];
+  const activePool =
+    speaker === "Çınar"
+      ? cinarPool[actName] || cinarPool.Discovery
+      : pitircikPool[actName] || pitircikPool.Discovery;
+
+  const baseLine = activePool[(Math.max(1, sceneNumber) - 1) % activePool.length];
   return `Sahne ${sceneNumber}: ${baseLine}`;
+}
+
+function formatChapterTimestamp(totalSeconds: number): string {
+  const safeSec = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safeSec / 60);
+  const secs = safeSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export async function runYoutubeCoppaPublishAgent(
+  input: YoutubeCoppaPublishInput
+): Promise<YoutubePublishResult> {
+  const scenes = Array.isArray(input.scenes) ? input.scenes : [];
+  const chapters: YoutubeChapter[] = [];
+  const seenActs = new Set<string>();
+
+  let elapsed = 0;
+  for (const sc of scenes) {
+    const act = sc.act_name || "Keşif";
+    if (!seenActs.has(act)) {
+      seenActs.add(act);
+      chapters.push({
+        timestamp: formatChapterTimestamp(elapsed),
+        label: act,
+      });
+    }
+    elapsed += Math.max(1, Number(sc.duration_sec || 10));
+  }
+
+  if (chapters.length === 0) {
+    chapters.push(
+      { timestamp: "00:00", label: "Hook" },
+      { timestamp: "01:30", label: "Problem" },
+      { timestamp: "03:00", label: "Discovery" },
+      { timestamp: "06:30", label: "Quiz" },
+      { timestamp: "07:30", label: "Summary" }
+    );
+  }
+
+  const randomSuffix = Math.floor(10000 + Math.random() * 90000);
+  return {
+    draftId: `YT-COPPA-DRAFT-${input.episode_code}-${randomSuffix}`,
+    publishMode: "STUDIO_DRAFT_PACKAGE",
+    privacyStatus: "private",
+    madeForKids: true,
+    chapters,
+  };
 }
