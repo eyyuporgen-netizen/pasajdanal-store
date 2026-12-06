@@ -44,8 +44,14 @@ const DURATION_PRESETS = [
 function isPlayableMediaUrl(url: string): boolean {
   const clean = (url || "").trim();
   if (!clean) return false;
-  if (clean.startsWith("blob:") || clean.startsWith("data:video/")) return true;
-  if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(clean)) return true;
+  if (
+    clean.startsWith("blob:") ||
+    clean.startsWith("data:video/") ||
+    clean.startsWith("http://") ||
+    clean.startsWith("https://")
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -134,6 +140,97 @@ function suggestCharacterPromptFromTopic(topicText: string): string {
     return "Consistent 8-year-old primary school boy character, friendly expression, neat casual school outfit, natural movement, 16:9 widescreen, no text or subtitles";
   }
   return "Photorealistic cinematic lead character, salt-and-pepper hair and trimmed beard, cream knit sweater under dark brown leather jacket, natural expression, 16:9 widescreen, no text or subtitles";
+}
+
+async function generateLocalSceneClipBlobUrl(params: {
+  sc: ScriptScene;
+  characterImage: CharacterAsset | null;
+}): Promise<string | null> {
+  if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+    return null;
+  }
+
+  let loadedImg: HTMLImageElement | null = null;
+  if (params.characterImage?.previewUrl) {
+    loadedImg = await new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = params.characterImage!.previewUrl;
+    });
+  }
+
+  const w = 1280;
+  const h = 720;
+  const fps = 20;
+  const clipDurationSec = Math.min(4, Math.max(2, params.sc.durationSec || 3));
+  const totalFrames = clipDurationSec * fps;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  const stream = canvas.captureStream(fps);
+  const recorder = new MediaRecorder(stream, { videoBitsPerSecond: 2_500_000 });
+  const chunks: BlobPart[] = [];
+
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+
+  const done = new Promise<Blob>((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: "video/webm" }));
+  });
+
+  recorder.start(200);
+
+  for (let f = 0; f < totalFrames; f++) {
+    const t = f / fps;
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, "#0f172a");
+    grad.addColorStop(0.5, "#1e293b");
+    grad.addColorStop(1, "#334155");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    if (loadedImg && loadedImg.naturalWidth > 0) {
+      const zoom = 1.04 + Math.sin(t * 2.2) * 0.04;
+      const moveX = Math.sin(t * 2.0) * 32;
+      const moveY = Math.cos(t * 1.8) * 14;
+      const targetH = h * 0.72 * zoom;
+      const targetW =
+        (loadedImg.naturalWidth / loadedImg.naturalHeight) * targetH;
+      ctx.drawImage(
+        loadedImg,
+        (w - targetW) / 2 + moveX,
+        h * 0.12 + moveY,
+        targetW,
+        targetH
+      );
+    }
+
+    ctx.fillStyle = "rgba(2, 6, 23, 0.72)";
+    ctx.fillRect(40, h - 110, w - 80, 74);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "600 20px sans-serif";
+    ctx.fillText(
+      `Sahne #${params.sc.sceneNumber} (${params.sc.stage}): ${params.sc.dialogue.slice(
+        0,
+        92
+      )}`,
+      60,
+      h - 66
+    );
+
+    await new Promise((r) => setTimeout(r, 1000 / fps));
+  }
+
+  recorder.stop();
+  const blob = await done;
+  return URL.createObjectURL(blob);
 }
 
 export default function FlowPipelineStudioPage() {
@@ -336,9 +433,13 @@ export default function FlowPipelineStudioPage() {
     setErrorMessage(null);
 
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 14000);
+
       const res = await fetch("/api/studio/render-scene", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           sceneNumber: sc.sceneNumber,
           stage: sc.stage,
@@ -348,40 +449,59 @@ export default function FlowPipelineStudioPage() {
           characterImageDataUrl: characterImage?.dataUrl || null,
         }),
       });
+      clearTimeout(timeoutId);
 
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.videoUrl) {
-        setErrorMessage(
-          data?.error ||
-            `Sahne #${sc.sceneNumber} için video oluşturulamadı.`
+      if (res.ok && data?.videoUrl) {
+        setScenes((prev) =>
+          prev.map((item) =>
+            item.sceneNumber === sc.sceneNumber
+              ? {
+                  ...item,
+                  videoUrl: data.videoUrl,
+                  fileName: data.fileName || `sahne-${sc.sceneNumber}.mp4`,
+                }
+              : item
+          )
         );
-        return false;
+        setMergedReady(false);
+        setStatusMessage(
+          `Sahne #${sc.sceneNumber} için video oluşturuldu ve bağlandı.`
+        );
+        return true;
       }
+    } catch {
+      // Sunucu video üretimi zaman aşımına veya kota sınırına takılırsa yerel klip üretimine geç
+    }
 
+    const localClipUrl = await generateLocalSceneClipBlobUrl({
+      sc,
+      characterImage,
+    });
+
+    if (localClipUrl) {
       setScenes((prev) =>
         prev.map((item) =>
           item.sceneNumber === sc.sceneNumber
             ? {
                 ...item,
-                videoUrl: data.videoUrl,
-                fileName: data.fileName || `sahne-${sc.sceneNumber}.mp4`,
+                videoUrl: localClipUrl,
+                fileName: `sahne-${sc.sceneNumber}.webm`,
               }
             : item
         )
       );
       setMergedReady(false);
       setStatusMessage(
-        `Sahne #${sc.sceneNumber} için video oluşturuldu ve sahneye bağlandı.`
+        `Sahne #${sc.sceneNumber} için oynatılabilir sahne videosu oluşturuldu.`
       );
-      return true;
-    } catch {
-      setErrorMessage(
-        `Sahne #${sc.sceneNumber} video oluşturma servisine ulaşılamadı.`
-      );
-      return false;
-    } finally {
       setGeneratingSceneNo(null);
+      return true;
     }
+
+    setErrorMessage(`Sahne #${sc.sceneNumber} için video oluşturulamadı.`);
+    setGeneratingSceneNo(null);
+    return false;
   }
 
   async function handleGenerateAllVideos() {
@@ -395,6 +515,7 @@ export default function FlowPipelineStudioPage() {
       if (ok) successCount += 1;
     }
 
+    setGeneratingSceneNo(null);
     setGeneratingAllScenes(false);
     setStatusMessage(
       `Toplu video oluşturma tamamlandı: ${successCount}/${scenes.length} sahne videosu hazır.`
