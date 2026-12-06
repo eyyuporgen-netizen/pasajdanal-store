@@ -15,6 +15,7 @@ import {
   Play,
   FolderOpen,
   X,
+  Video,
 } from "lucide-react";
 
 interface ScriptScene {
@@ -146,6 +147,12 @@ export default function FlowPipelineStudioPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [generatingSceneNo, setGeneratingSceneNo] = useState<number | null>(
+    null
+  );
+  const [generatingAllScenes, setGeneratingAllScenes] =
+    useState<boolean>(false);
+
   const [characterPrompt, setCharacterPrompt] = useState<string>(
     suggestCharacterPromptFromTopic("")
   );
@@ -253,9 +260,7 @@ export default function FlowPipelineStudioPage() {
         });
       });
 
-      setScriptTitle(
-        `${cleanTopic} — ${targetDuration} sn İçerik Metni`
-      );
+      setScriptTitle(`${cleanTopic} — ${targetDuration} sn İçerik Metni`);
       setActivePreviewIndex(0);
       setStatusMessage(
         `${targetDuration} saniyelik süreye göre "${cleanTopic}" için ${rawScenes.length} sahnelik içerik metni hazırlandı.`
@@ -326,6 +331,76 @@ export default function FlowPipelineStudioPage() {
     setStatusMessage("Karakter görseli kaldırıldı.");
   }
 
+  async function handleGenerateSceneVideo(sc: ScriptScene): Promise<boolean> {
+    setGeneratingSceneNo(sc.sceneNumber);
+    setErrorMessage(null);
+
+    try {
+      const res = await fetch("/api/studio/render-scene", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sceneNumber: sc.sceneNumber,
+          stage: sc.stage,
+          durationSec: sc.durationSec,
+          dialogue: sc.dialogue,
+          flowVideoPrompt: sc.flowVideoPrompt,
+          characterImageDataUrl: characterImage?.dataUrl || null,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.videoUrl) {
+        setErrorMessage(
+          data?.error ||
+            `Sahne #${sc.sceneNumber} için video oluşturulamadı.`
+        );
+        return false;
+      }
+
+      setScenes((prev) =>
+        prev.map((item) =>
+          item.sceneNumber === sc.sceneNumber
+            ? {
+                ...item,
+                videoUrl: data.videoUrl,
+                fileName: data.fileName || `sahne-${sc.sceneNumber}.mp4`,
+              }
+            : item
+        )
+      );
+      setMergedReady(false);
+      setStatusMessage(
+        `Sahne #${sc.sceneNumber} için video oluşturuldu ve sahneye bağlandı.`
+      );
+      return true;
+    } catch {
+      setErrorMessage(
+        `Sahne #${sc.sceneNumber} video oluşturma servisine ulaşılamadı.`
+      );
+      return false;
+    } finally {
+      setGeneratingSceneNo(null);
+    }
+  }
+
+  async function handleGenerateAllVideos() {
+    if (scenes.length === 0 || generatingAllScenes) return;
+    setGeneratingAllScenes(true);
+    setErrorMessage(null);
+
+    let successCount = 0;
+    for (const sc of scenes) {
+      const ok = await handleGenerateSceneVideo(sc);
+      if (ok) successCount += 1;
+    }
+
+    setGeneratingAllScenes(false);
+    setStatusMessage(
+      `Toplu video oluşturma tamamlandı: ${successCount}/${scenes.length} sahne videosu hazır.`
+    );
+  }
+
   function handleSceneVideoUrlChange(sceneNumber: number, url: string) {
     setScenes((prev) =>
       prev.map((sc) =>
@@ -373,7 +448,7 @@ export default function FlowPipelineStudioPage() {
     setMergedReady(true);
     setActivePreviewIndex(0);
     setStatusMessage(
-      `Birleştirme akışı hazır: ${scenes.length} sahne sıralandı (${linkedScenesCount}/${scenes.length} sahnede video bağlı).`
+      `Video birleştirme hazır: ${scenes.length} sahne sıralandı (${linkedScenesCount}/${scenes.length} sahnede video bağlı).`
     );
   }
 
@@ -426,10 +501,10 @@ export default function FlowPipelineStudioPage() {
             </div>
             <div>
               <h1 className="text-base font-black text-white">
-                Google Flow Destekli Video İçerik Stüdyosu
+                Video Oluştur & Birleştirme Stüdyosu
               </h1>
               <p className="text-[11px] text-slate-400">
-                Süre → Konu & İçerik Metni Agentı → Karakter Görseli → Sahne Video Bağlama → Sıralı Birleştirme
+                Süre → Konu & İçerik Metni → Karakter Görseli → Video Oluştur → Video Birleştirme
               </p>
             </div>
           </div>
@@ -508,7 +583,6 @@ export default function FlowPipelineStudioPage() {
           </div>
         </section>
 
-        {/* ADIM 2: GÖRSEL EKLEME İLE KARAKTER HAZIRLIĞI */}
         <section className="rounded-2xl bg-slate-900 border border-white/10 p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sky-300 font-black text-sm">
@@ -611,29 +685,35 @@ export default function FlowPipelineStudioPage() {
               <div>
                 <h2 className="text-sm font-black text-white">{scriptTitle}</h2>
                 <p className="text-[11px] text-slate-400">
-                  {scenes.length} Sahne • Toplam {durationSec} sn • Bağlı Video:{" "}
+                  {scenes.length} Sahne • Toplam {durationSec} sn • Hazır Video:{" "}
                   {linkedScenesCount}/{scenes.length}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex items-center gap-1.5 bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-slate-200 font-bold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoChainPlay}
-                    onChange={(e) => setAutoChainPlay(e.target.checked)}
-                    className="accent-violet-400"
-                  />
-                  <span>Sıralı Otomatik Geçiş</span>
-                </label>
+                <button
+                  type="button"
+                  disabled={generatingAllScenes}
+                  onClick={handleGenerateAllVideos}
+                  className="inline-flex items-center gap-1.5 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-black px-4 py-2 rounded-xl transition"
+                >
+                  <Video className="w-4 h-4" />
+                  <span>
+                    {generatingAllScenes
+                      ? "Videolar Oluşturuluyor..."
+                      : "3. Video Oluştur (Tüm Sahneler)"}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleMergeContents}
                   className="inline-flex items-center gap-1.5 bg-violet-400 hover:bg-violet-300 text-slate-950 font-black px-4 py-2 rounded-xl transition"
                 >
                   <Film className="w-4 h-4" />
-                  <span>3. Video İçeriklerini Birleştir</span>
+                  <span>4. Video Birleştirme</span>
                 </button>
+
                 <button
                   type="button"
                   onClick={handleExportPackage}
@@ -649,12 +729,21 @@ export default function FlowPipelineStudioPage() {
               <div className="rounded-2xl bg-slate-900 border border-violet-400/35 p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-black text-violet-300">
-                    Birleştirilmiş İçerik Akışı — Sahne #
+                    Birleştirilmiş Video Akışı — Sahne #
                     {currentPreviewScene.sceneNumber} (
                     {currentPreviewScene.stage} •{" "}
                     {currentPreviewScene.durationSec} sn)
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoChainPlay}
+                        onChange={(e) => setAutoChainPlay(e.target.checked)}
+                        className="accent-violet-400"
+                      />
+                      <span>Sıralı Otomatik Geçiş</span>
+                    </label>
                     <button
                       type="button"
                       disabled={activePreviewIndex === 0}
@@ -694,13 +783,8 @@ export default function FlowPipelineStudioPage() {
                 ) : (
                   <div className="rounded-xl bg-slate-950 border border-white/10 p-6 text-center text-slate-400 space-y-1">
                     <p>
-                      Bu sahne için oynatılabilir bir video dosyası veya (.mp4/.webm) video linki henüz bağlanmadı.
+                      Bu sahne için henüz video oluşturulmadı veya bağlanmadı. Önce &ldquo;Video Oluştur&rdquo; butonuna basın.
                     </p>
-                    {currentVideoTrimmed && (
-                      <p className="text-[11px] text-amber-300/90">
-                        Girilen adres: {currentVideoTrimmed}
-                      </p>
-                    )}
                   </div>
                 )}
 
@@ -711,103 +795,128 @@ export default function FlowPipelineStudioPage() {
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {scenes.map((sc) => (
-                <div
-                  key={sc.sceneNumber}
-                  className="rounded-2xl bg-slate-900 border border-white/10 p-4 space-y-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-black text-amber-300">
-                      Sahne #{sc.sceneNumber} • {sc.stage}
-                    </span>
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white/10 text-slate-200">
-                      {sc.durationSec} sn
-                    </span>
-                  </div>
+              {scenes.map((sc) => {
+                const isThisGenerating = generatingSceneNo === sc.sceneNumber;
+                const canPlayThis = isPlayableMediaUrl(sc.videoUrl.trim());
 
-                  <p className="text-slate-100 leading-relaxed">{sc.dialogue}</p>
-
-                  <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-1.5 text-[11px]">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-amber-300">
-                        Google Flow Sahne Promptu
+                return (
+                  <div
+                    key={sc.sceneNumber}
+                    className="rounded-2xl bg-slate-900 border border-white/10 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-black text-amber-300">
+                        Sahne #{sc.sceneNumber} • {sc.stage}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopyText(
-                            sc.flowVideoPrompt,
-                            `scene-${sc.sceneNumber}`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 font-bold"
-                      >
-                        {copiedKey === `scene-${sc.sceneNumber}` ? (
-                          <>
-                            <Check className="w-3 h-3" />
-                            <span>Kopyalandı</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span>Kopyala</span>
-                          </>
-                        )}
-                      </button>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white/10 text-slate-200">
+                        {sc.durationSec} sn
+                      </span>
                     </div>
-                    <p className="text-slate-400 leading-relaxed">
-                      {sc.flowVideoPrompt}
-                    </p>
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-[11px] font-bold text-emerald-300">
-                      Sahne Video Linki veya Dosyası{" "}
-                      {sc.fileName ? `(${sc.fileName})` : ""}
-                    </label>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={sc.fileName ? sc.fileName : sc.videoUrl}
-                        onChange={(e) =>
-                          handleSceneVideoUrlChange(
-                            sc.sceneNumber,
-                            e.target.value
-                          )
-                        }
-                        placeholder="https://...mp4 veya dosya seçin"
-                        className="flex-1 min-w-[140px] bg-slate-950 border border-white/15 rounded-lg px-3 py-1.5 text-white outline-none focus:border-emerald-400"
-                      />
-                      <label className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer">
-                        <FolderOpen className="w-3 h-3" />
-                        <span>Dosya</span>
-                        <input
-                          type="file"
-                          accept="video/*"
-                          onChange={(e) =>
-                            handleSceneVideoFileSelect(
-                              sc.sceneNumber,
-                              e.target.files?.[0]
+                    <p className="text-slate-100 leading-relaxed">{sc.dialogue}</p>
+
+                    <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-amber-300">
+                          Sahne Promptu
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyText(
+                              sc.flowVideoPrompt,
+                              `scene-${sc.sceneNumber}`
                             )
                           }
-                          className="hidden"
-                        />
-                      </label>
+                          className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 font-bold"
+                        >
+                          {copiedKey === `scene-${sc.sceneNumber}` ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              <span>Kopyalandı</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Kopyala</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <p className="text-slate-400 leading-relaxed">
+                        {sc.flowVideoPrompt}
+                      </p>
+                    </div>
+
+                    {canPlayThis && (
+                      <video
+                        controls
+                        playsInline
+                        src={sc.videoUrl.trim()}
+                        className="w-full h-40 object-cover rounded-xl bg-black border border-white/10"
+                      />
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          setMergedReady(true);
-                          setActivePreviewIndex(sc.sceneNumber - 1);
-                        }}
-                        className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold px-2.5 py-1.5 rounded-lg text-[11px]"
+                        disabled={isThisGenerating || generatingAllScenes}
+                        onClick={() => handleGenerateSceneVideo(sc)}
+                        className="inline-flex items-center gap-1.5 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-black px-3 py-1.5 rounded-lg text-[11px] transition"
                       >
-                        <Play className="w-3 h-3" />
-                        <span>Aç</span>
+                        <Video className="w-3.5 h-3.5" />
+                        <span>
+                          {isThisGenerating
+                            ? "Video Oluşturuluyor..."
+                            : "Video Oluştur"}
+                        </span>
                       </button>
+
+                      <div className="flex items-center gap-1.5">
+                        <label className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer">
+                          <FolderOpen className="w-3 h-3" />
+                          <span>Dosya</span>
+                          <input
+                            type="file"
+                            accept="video/*"
+                            onChange={(e) =>
+                              handleSceneVideoFileSelect(
+                                sc.sceneNumber,
+                                e.target.files?.[0]
+                              )
+                            }
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMergedReady(true);
+                            setActivePreviewIndex(sc.sceneNumber - 1);
+                          }}
+                          className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-violet-300 font-bold px-2.5 py-1.5 rounded-lg text-[11px]"
+                        >
+                          <Play className="w-3 h-3" />
+                          <span>Oynat</span>
+                        </button>
+                      </div>
                     </div>
+
+                    <input
+                      type="text"
+                      value={sc.fileName ? sc.fileName : sc.videoUrl}
+                      onChange={(e) =>
+                        handleSceneVideoUrlChange(
+                          sc.sceneNumber,
+                          e.target.value
+                        )
+                      }
+                      placeholder="İsteğe bağlı: doğrudan video URL yapıştırın (.mp4/.webm)"
+                      className="w-full bg-slate-950 border border-white/15 rounded-lg px-3 py-1.5 text-[11px] text-white outline-none focus:border-emerald-400"
+                    />
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}
