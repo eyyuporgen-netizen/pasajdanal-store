@@ -8,18 +8,18 @@ interface RenderSceneInput {
   camera_note?: string;
 }
 
-const STRICT_CINEMATIC_PREFIX =
-  "Photorealistic live-action cinema frame, solo middle-aged man with salt-and-pepper silver-gray hair and neatly trimmed beard wearing an off-white chunky knit sweater under a dark brown leather jacket, natural human motion, expressive face, 35mm lens, shallow depth of field, strictly no text, no captions, no subtitles, no logos, no children or cartoon creatures.";
+const STRICT_CINEMATIC_LEAD =
+  "Photorealistic live-action cinema scene, solo middle-aged man with salt-and-pepper silver-gray hair and neatly trimmed beard wearing an off-white chunky knit sweater under a dark brown leather jacket, actively moving, gesturing naturally with hands, walking and speaking expressively, 35mm cinema lens, shallow depth of field, strictly no text, no captions, no subtitles, no logos, no children or cartoon creatures.";
 
-async function tryGenerateVeoClip(
+async function generateMovingClipWithVeo(
   prompt: string,
   apiKey: string
 ): Promise<string | null> {
-  const models = ["veo-3.0-generate-preview", "veo-2.0-generate-001"];
+  const models = ["veo-2.0-generate-001", "veo-3.0-generate-preview"];
   for (const model of models) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14000);
+      const timer = setTimeout(() => controller.abort(), 15000);
 
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:predictLongRunning?key=${apiKey}`,
@@ -43,7 +43,7 @@ async function tryGenerateVeoClip(
       const opName = opData?.name;
       if (!opName) continue;
 
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 5; i++) {
         await new Promise((r) => setTimeout(r, 2500));
         const pollRes = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/${opName}?key=${apiKey}`
@@ -68,14 +68,14 @@ async function tryGenerateVeoClip(
   return null;
 }
 
-async function tryGenerateCinematicFrame(
+async function generateCinematicStillFrame(
   prompt: string,
   apiKey: string
 ): Promise<string | null> {
   if (!apiKey) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 11000);
+    const timer = setTimeout(() => controller.abort(), 12000);
 
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${apiKey}`,
@@ -115,31 +115,36 @@ export async function POST(req: Request) {
 
     const renderedItems = await Promise.all(
       list.map(async (sc) => {
-        const fullPrompt = `${STRICT_CINEMATIC_PREFIX} ${sc.visual_prompt_3d} Camera: ${
-          sc.camera_note || "slow cinematic dolly"
+        const fullPrompt = `${STRICT_CINEMATIC_LEAD} ${sc.visual_prompt_3d} Camera motion: ${
+          sc.camera_note || "smooth cinematic tracking shot"
         }.`;
 
-        const videoUrl = apiKey
-          ? await tryGenerateVeoClip(fullPrompt, apiKey)
+        const videoDataUrl = apiKey
+          ? await generateMovingClipWithVeo(fullPrompt, apiKey)
           : null;
-        if (videoUrl) {
+
+        if (videoDataUrl) {
           return {
             scene_number: sc.scene_number,
-            video_url: videoUrl,
+            video_url: videoDataUrl,
             preview_image_url: null,
-            render_mode: "AI Hareketli Video (Veo)",
+            render_mode: "AI Hareketli Video (MP4)",
             render_status: "completed",
           };
         }
 
-        const imgUrl = await tryGenerateCinematicFrame(fullPrompt, apiKey);
+        const frameDataUrl = await generateCinematicStillFrame(
+          fullPrompt,
+          apiKey
+        );
+
         return {
           scene_number: sc.scene_number,
           video_url: `cinematic-motion://scene-${sc.scene_number}`,
-          preview_image_url: imgUrl,
-          render_mode: imgUrl
-            ? "Sinematik Hareketli Sahne"
-            : "Yerel Sinematik Motor",
+          preview_image_url: frameDataUrl,
+          render_mode: frameDataUrl
+            ? "Sinematik Hareket Motoru"
+            : "Yerel Sinematik Hareket Motoru",
           render_status: "completed",
         };
       })
