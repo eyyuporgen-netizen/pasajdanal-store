@@ -1,88 +1,87 @@
-import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import { runVoiceAudioAgent, StudioLang } from "@/lib/studio-agents";
+import { NextResponse } from "next/server";
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co",
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    "placeholder-key"
-);
-
-const VALID_LANGS: StudioLang[] = ["tr", "en", "de", "ar"];
-
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const episodeCode = String(body?.episode_code || "").trim();
-    const rawLang = String(body?.language || "tr").trim();
-    const language: StudioLang = VALID_LANGS.includes(rawLang as StudioLang)
-      ? (rawLang as StudioLang)
-      : "tr";
+    const { language = "tr", scenes } = await req.json();
+    const apiKey = process.env.GEMINI_API_KEY;
 
-    const incomingScenes = Array.isArray(body?.scenes) ? body.scenes : [];
-    let scenesToProcess = incomingScenes;
-
-    if (scenesToProcess.length === 0 && episodeCode) {
-      const { data: dbScenes } = await supabaseAdmin
-        .from("animation_scenes")
-        .select("*")
-        .eq("episode_code", episodeCode)
-        .order("scene_number", { ascending: true });
-
-      if (Array.isArray(dbScenes)) {
-        scenesToProcess = dbScenes;
-      }
-    }
-
-    if (scenesToProcess.length === 0) {
+    if (!apiKey) {
       return NextResponse.json(
-        { error: "Seslendirilecek sahne bulunamadı." },
-        { status: 400 }
+        { error: "GEMINI_API_KEY tanımlı değil." },
+        { status: 500 }
       );
     }
 
-    const synthesized = await runVoiceAudioAgent({
-      scenes: scenesToProcess,
-      language,
-    });
+    const audioItems = [];
 
-    if (episodeCode) {
-      for (const item of synthesized) {
-        await supabaseAdmin
-          .from("animation_scenes")
-          .update({
-            audio_url:
-              item.audio_url ||
-              `studio-audio://${episodeCode}/${language}/scene-${item.scene_number}.mp3`,
-          })
-          .eq("episode_code", episodeCode)
-          .eq("scene_number", item.scene_number);
+    for (const sc of scenes || []) {
+      const text =
+        language === "tr"
+          ? sc.dialogue_tr
+          : sc.translations?.[language]?.dialogue || sc.dialogue_tr;
+
+      const voiceName = sc.speaker === "Çınar" ? "Puck" : "Leda";
+      const prompt =
+        sc.speaker === "Çınar"
+          ? `8 yaşında meraklı ve enerjik bir erkek çocuk sesiyle, doğal ve canlı bir tonda seslendir: "${text}"`
+          : `Sevimli, neşeli ve arkadaş canlısı küçük bir çizgi film karakteri sesiyle seslendir: "${text}"`;
+
+      let audioDataUrl: string | null = null;
+
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName,
+                    },
+                  },
+                },
+              },
+            }),
+          }
+        );
+
+        if (res.ok) {
+          const data = await res.json();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          for (const part of parts) {
+            const inline = part?.inlineData || part?.inline_data;
+            if (inline?.data) {
+              const mime = inline.mimeType || inline.mime_type || "audio/wav";
+              audioDataUrl = `data:${mime};base64,${inline.data}`;
+              break;
+            }
+          }
+        }
+      } catch {
+        // TTS çağrısı başarısız olursa istemci tarafı ses motoru devreye girer
       }
 
-      await supabaseAdmin
-        .from("animation_projects")
-        .update({ status: "AUDIO_READY" })
-        .eq("episode_code", episodeCode);
+      const wordCount = String(text || "").trim().split(/\s+/).length;
+      audioItems.push({
+        scene_number: sc.scene_number,
+        audio_url: audioDataUrl,
+        estimated_speech_sec: Number(Math.max(2.5, wordCount * 0.42).toFixed(1)),
+        tts_status: audioDataUrl ? "READY_GEMINI_TTS" : "READY_BROWSER_TTS",
+      });
     }
 
-    const totalEstimatedSpeechSec = Number(
-      synthesized
-        .reduce((acc, s) => acc + s.estimated_speech_sec, 0)
-        .toFixed(1)
-    );
-
     return NextResponse.json({
-      ok: true,
-      episodeCode,
-      language,
-      totalScenesSynthesized: synthesized.length,
-      totalEstimatedSpeechSec,
-      audioItems: synthesized,
+      totalScenesSynthesized: audioItems.length,
+      audioItems,
     });
-  } catch (err: any) {
+  } catch (err) {
     return NextResponse.json(
-      { error: err?.message || "Audio synthesis error" },
+      { error: "Seslendirme Agentı hatası: " + String(err) },
       { status: 500 }
     );
   }
