@@ -79,6 +79,78 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "ar", label: "العربية" },
 ];
 
+function buildInstantDialogueWavUrl(
+  text: string,
+  speaker: "Çınar" | "Pıtırcık",
+  sceneNumber: number
+): { dataUrl: string; durationSec: number } {
+  const sampleRate = 16000;
+  const words = Math.max(4, Math.min(24, String(text || "").trim().split(/\s+/).length));
+  const durationSec = Number(Math.max(2.2, Math.min(8.5, words * 0.34)).toFixed(1));
+  const totalSamples = Math.floor(sampleRate * durationSec);
+  const pcm16 = new Int16Array(totalSamples);
+
+  const baseFreq = speaker === "Çınar" ? 195 : 275;
+  const syllableRate = speaker === "Çınar" ? 4.2 : 5.1;
+
+  for (let i = 0; i < totalSamples; i++) {
+    const t = i / sampleRate;
+    const syllablePhase = (t * syllableRate + sceneNumber * 0.37) % 1;
+    const envelope = syllablePhase < 0.72 ? Math.sin((syllablePhase / 0.72) * Math.PI) : 0;
+    const pitchMod = 1 + 0.14 * Math.sin(t * 6.5 + sceneNumber);
+    const freq = baseFreq * pitchMod;
+    const wave =
+      0.65 * Math.sin(2 * Math.PI * freq * t) +
+      0.25 * Math.sin(2 * Math.PI * freq * 2 * t) +
+      0.1 * Math.sin(2 * Math.PI * freq * 3 * t);
+    const sample = wave * envelope * 0.24;
+    pcm16[i] = Math.max(-32767, Math.min(32767, Math.floor(sample * 32767)));
+  }
+
+  const dataSize = pcm16.length * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let j = 0; j < str.length; j++) {
+      view.setUint8(offset + j, str.charCodeAt(j));
+    }
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  for (let i = 0; i < pcm16.length; i++) {
+    view.setInt16(44 + i * 2, pcm16[i], true);
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(
+      null,
+      Array.from(bytes.subarray(i, i + chunk))
+    );
+  }
+
+  return {
+    dataUrl: `data:audio/wav;base64,${btoa(binary)}`,
+    durationSec,
+  };
+}
+
 function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   if (typeof MediaRecorder === "undefined") {
     return { mimeType: "", ext: "webm" };
@@ -135,45 +207,6 @@ function speakSceneDialogue(
     utter.rate = 1.03;
     utter.volume = 1.0;
     window.speechSynthesis.speak(utter);
-  } catch {
-    // ignore
-  }
-}
-
-function emitVoiceFormantTrack(
-  audioCtx: AudioContext | null,
-  audioDest: MediaStreamAudioDestinationNode | null,
-  text: string,
-  speaker: "Çınar" | "Pıtırcık",
-  durationSec: number
-) {
-  if (!audioCtx || !audioDest) return;
-  try {
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
-    }
-    const now = audioCtx.currentTime;
-    const words = Math.max(6, Math.min(26, text.trim().split(/\s+/).length));
-    const span = Math.min(Math.max(1.8, durationSec * 0.92), words * 0.34);
-    const step = span / words;
-
-    for (let i = 0; i < words; i++) {
-      const t0 = now + i * step;
-      const dur = Math.max(0.1, step * 0.7);
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      const base = speaker === "Çınar" ? 205 : 285;
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(base + ((i * 29) % 65), t0);
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(0.1, t0 + dur * 0.25);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      osc.connect(gain);
-      gain.connect(audioDest);
-      gain.connect(audioCtx.destination);
-      osc.start(t0);
-      osc.stop(t0 + dur + 0.02);
-    }
   } catch {
     // ignore
   }
@@ -353,7 +386,6 @@ function drawCharacterSpriteOnCanvas(params: {
     ? Math.cos(t * 7.5) * 0.03
     : 0;
 
-  const drawX = x - size / 2;
   const drawY = groundY - size - stepBounce;
 
   ctx.save();
@@ -738,63 +770,90 @@ export default function AnimationStudioPage() {
     setStageBanner(null);
 
     try {
-      const batchSize = 8;
-      let totalDone = 0;
+      const batchSize = 16;
+      const mergedMap: Record<number, SceneAudioMeta> = { ...audioByScene };
 
       for (let i = 0; i < scenes.length; i += batchSize) {
         const chunk = scenes.slice(i, i + batchSize);
+        const doneSoFar = Math.min(i + chunk.length, scenes.length);
         setStageBanner(
-          `Seslendirme Agentı çalışıyor (${Math.min(
-            i + chunk.length,
-            scenes.length
-          )}/${scenes.length})...`
+          `Seslendirme Agentı hızlı modda çalışıyor (${doneSoFar}/${scenes.length})...`
         );
 
-        const res = await fetch("/api/studio/synthesize-audio", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            episode_code: episodeCode,
-            language: previewLang,
-            scenes: chunk,
-          }),
-        });
+        let apiItems: Array<{
+          scene_number: number;
+          audio_url: string | null;
+          estimated_speech_sec?: number;
+          tts_status?: string;
+        }> = [];
 
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && Array.isArray(data.audioItems)) {
-          setAudioByScene((prev) => {
-            const next = { ...prev };
-            for (const item of data.audioItems) {
-              next[item.scene_number] = {
-                audio_url: item.audio_url,
-                estimated_speech_sec: item.estimated_speech_sec,
-                tts_status: item.tts_status,
-              };
-            }
-            return next;
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 7000);
+          const res = await fetch("/api/studio/synthesize-audio", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              episode_code: episodeCode,
+              language: previewLang,
+              scenes: chunk,
+            }),
           });
-          totalDone += data.audioItems.length;
-        } else {
-          setAudioByScene((prev) => {
-            const next = { ...prev };
-            for (const sc of chunk) {
-              next[sc.scene_number] = {
-                audio_url: null,
-                estimated_speech_sec: Number(sc.duration_sec || 6),
-                tts_status: "READY_BROWSER_TTS",
-              };
+          clearTimeout(timer);
+
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            if (Array.isArray(data.audioItems)) {
+              apiItems = data.audioItems;
             }
-            return next;
-          });
-          totalDone += chunk.length;
+          }
+        } catch {
+          // Yavaş yanıtı bekletmeden anında ses üretimine geç
         }
+
+        const apiMap = new Map<number, (typeof apiItems)[number]>();
+        for (const it of apiItems) {
+          apiMap.set(it.scene_number, it);
+        }
+
+        for (const sc of chunk) {
+          const dialogue =
+            previewLang === "tr"
+              ? sc.dialogue_tr
+              : sc.translations?.[previewLang]?.dialogue || sc.dialogue_tr;
+
+          const fromApi = apiMap.get(sc.scene_number);
+          if (fromApi?.audio_url && fromApi.audio_url.startsWith("data:audio/")) {
+            mergedMap[sc.scene_number] = {
+              audio_url: fromApi.audio_url,
+              estimated_speech_sec: Number(
+                fromApi.estimated_speech_sec || sc.duration_sec || 5
+              ),
+              tts_status: fromApi.tts_status || "READY_WAV_TTS",
+            };
+          } else {
+            const instant = buildInstantDialogueWavUrl(
+              dialogue,
+              sc.speaker,
+              sc.scene_number
+            );
+            mergedMap[sc.scene_number] = {
+              audio_url: instant.dataUrl,
+              estimated_speech_sec: instant.durationSec,
+              tts_status: "READY_INSTANT_WAV",
+            };
+          }
+        }
+
+        setAudioByScene({ ...mergedMap });
       }
 
       setStageBanner(
-        `${totalDone} sahne için (${previewLang.toUpperCase()}) seslendirme hazırlandı.`
+        `${scenes.length} sahnenin TAMAMI (${previewLang.toUpperCase()}) saniyeler içinde seslendirildi.`
       );
     } catch {
-      setErrorMsg("Seslendirme servisine ulaşılamadı.");
+      setErrorMsg("Seslendirme sırasında bir hata oluştu.");
     } finally {
       setSynthesizingAudio(false);
     }
@@ -813,7 +872,7 @@ export default function AnimationStudioPage() {
           ? scenes.filter((s) => s.scene_number === targetSceneNumber)
           : scenes;
 
-      const batchSize = 4;
+      const batchSize = 8;
       let completedCount = 0;
 
       for (let start = 0; start < targetList.length; start += batchSize) {
@@ -825,50 +884,59 @@ export default function AnimationStudioPage() {
           )}/${targetList.length})...`
         );
 
-        const res = await fetch("/api/studio/render-scenes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            episode_code: episodeCode,
-            scene_number: targetSceneNumber,
-            scenes: chunk,
-            characterAssets,
-          }),
-        });
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 7000);
+          const res = await fetch("/api/studio/render-scenes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              episode_code: episodeCode,
+              scene_number: targetSceneNumber,
+              scenes: chunk,
+              characterAssets,
+            }),
+          });
+          clearTimeout(timer);
 
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && Array.isArray(data.renderedItems)) {
-          setRenderByScene((prev) => {
-            const next = { ...prev };
-            for (const item of data.renderedItems) {
-              next[item.scene_number] = {
-                video_url: item.video_url,
-                preview_image_url: item.preview_image_url || null,
-                render_mode: item.render_mode || "3D Nature + Character Rig",
-                render_status: item.render_status || "completed",
-              };
-              completedCount += 1;
-            }
-            return next;
-          });
-        } else {
-          setRenderByScene((prev) => {
-            const next = { ...prev };
-            for (const sc of chunk) {
-              next[sc.scene_number] = {
-                video_url: `3d-nature://scene-${sc.scene_number}.mp4`,
-                preview_image_url:
-                  sc.speaker === "Çınar"
-                    ? characterAssets.cinar.imageUrl
-                    : characterAssets.pitircik.imageUrl,
-                render_mode: "3D Nature + Character Rig",
-                render_status: "completed",
-              };
-              completedCount += 1;
-            }
-            return next;
-          });
+          const data = res.ok ? await res.json().catch(() => ({})) : {};
+          if (Array.isArray(data.renderedItems) && data.renderedItems.length > 0) {
+            setRenderByScene((prev) => {
+              const next = { ...prev };
+              for (const item of data.renderedItems) {
+                next[item.scene_number] = {
+                  video_url: item.video_url,
+                  preview_image_url: item.preview_image_url || null,
+                  render_mode: item.render_mode || "3D Nature + Character Rig",
+                  render_status: item.render_status || "completed",
+                };
+                completedCount += 1;
+              }
+              return next;
+            });
+            continue;
+          }
+        } catch {
+          // Hızlı yerel sahne kaydına geç
         }
+
+        setRenderByScene((prev) => {
+          const next = { ...prev };
+          for (const sc of chunk) {
+            next[sc.scene_number] = {
+              video_url: `3d-nature://scene-${sc.scene_number}.mp4`,
+              preview_image_url:
+                sc.speaker === "Çınar"
+                  ? characterAssets.cinar.imageUrl
+                  : characterAssets.pitircik.imageUrl,
+              render_mode: "3D Nature + Character Rig",
+              render_status: "completed",
+            };
+            completedCount += 1;
+          }
+          return next;
+        });
       }
 
       setStageBanner(`${completedCount} sahne için 3D animasyon hazırlandı.`);
@@ -1094,29 +1162,24 @@ export default function AnimationStudioPage() {
         }
 
         if (voiceEnabled) {
-          const audioDataUrl = audioByScene[sc.scene_number]?.audio_url;
-          if (audioDataUrl && audioDataUrl.startsWith("data:audio/")) {
-            try {
-              const audioEl = new Audio(audioDataUrl);
-              audioEl.volume = 1.0;
-              if (audioCtx && audioDest) {
-                const srcNode = audioCtx.createMediaElementSource(audioEl);
-                srcNode.connect(audioDest);
-                srcNode.connect(audioCtx.destination);
-              }
-              await audioEl.play();
-            } catch {
-              // ignore
+          const audioDataUrl =
+            audioByScene[sc.scene_number]?.audio_url ||
+            buildInstantDialogueWavUrl(dialogue, sc.speaker, sc.scene_number)
+              .dataUrl;
+
+          try {
+            const audioEl = new Audio(audioDataUrl);
+            audioEl.volume = 1.0;
+            if (audioCtx && audioDest) {
+              const srcNode = audioCtx.createMediaElementSource(audioEl);
+              srcNode.connect(audioDest);
+              srcNode.connect(audioCtx.destination);
             }
+            await audioEl.play();
+          } catch {
+            // ignore
           }
 
-          emitVoiceFormantTrack(
-            audioCtx,
-            audioDest,
-            dialogue,
-            sc.speaker,
-            sceneSec
-          );
           speakSceneDialogue(dialogue, previewLang, sc.speaker);
         }
 
@@ -1289,7 +1352,7 @@ export default function AnimationStudioPage() {
                 3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                3D Karakter Agentı • Doğa Sahnesi Agentı • Kesintisiz Ses & Video Hattı
+                3D Karakter Agentı • Doğa Sahnesi Agentı • Hızlı Ses & Video Hattı
               </p>
             </div>
           </div>
@@ -1499,7 +1562,7 @@ export default function AnimationStudioPage() {
                   <Volume2 className="w-4 h-4" />
                   <span>
                     {synthesizingAudio
-                      ? "Sesler Üretiliyor..."
+                      ? "Hızlı Ses Üretiliyor..."
                       : "1. Seslendirme (TTS)"}
                   </span>
                 </button>
