@@ -41,7 +41,6 @@ interface StudioSceneItem {
     "en" | "de" | "ar",
     { dialogue: string; concept: string }
   >;
-  approval_status?: string;
 }
 
 interface SceneAudioMeta {
@@ -60,10 +59,8 @@ interface SceneRenderMeta {
 interface CharacterAgentAsset {
   characterKey: "cinar" | "pitircik";
   name: "Çınar" | "Pıtırcık";
-  agentStatus: "ready" | "generating";
   promptSummary: string;
   imageUrl: string | null;
-  updatedAt: string;
 }
 
 type VideoDurationMode = "FULL_8M" | "FAST_24S";
@@ -80,105 +77,6 @@ const ALL_LANGS: Array<{ code: StudioLang; label: string }> = [
   { code: "de", label: "Deutsch" },
   { code: "ar", label: "العربية" },
 ];
-
-function createFallbackCharacterPortrait(key: "cinar" | "pitircik"): string {
-  if (typeof document === "undefined") return "";
-  const c = document.createElement("canvas");
-  c.width = 420;
-  c.height = 480;
-  const ctx = c.getContext("2d");
-  if (!ctx) return "";
-
-  const bg = ctx.createRadialGradient(210, 180, 30, 210, 240, 260);
-  if (key === "cinar") {
-    bg.addColorStop(0, "#fde68a");
-    bg.addColorStop(1, "#f59e0b");
-  } else {
-    bg.addColorStop(0, "#bae6fd");
-    bg.addColorStop(1, "#0284c7");
-  }
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 420, 480);
-
-  if (key === "cinar") {
-    ctx.fillStyle = "#ef4444";
-    ctx.beginPath();
-    ctx.roundRect(115, 290, 190, 190, 45);
-    ctx.fill();
-
-    ctx.fillStyle = "#78350f";
-    ctx.beginPath();
-    ctx.arc(210, 175, 92, 0, Math.PI * 2);
-    ctx.fill();
-
-    const faceGrad = ctx.createRadialGradient(190, 175, 15, 210, 195, 85);
-    faceGrad.addColorStop(0, "#ffedd5");
-    faceGrad.addColorStop(1, "#fdba74");
-    ctx.fillStyle = faceGrad;
-    ctx.beginPath();
-    ctx.arc(210, 195, 82, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#0f172a";
-    ctx.beginPath();
-    ctx.arc(182, 185, 11, 0, Math.PI * 2);
-    ctx.arc(238, 185, 11, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(178, 181, 4, 0, Math.PI * 2);
-    ctx.arc(234, 181, 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "#be123c";
-    ctx.lineWidth = 7;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(210, 215, 24, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.stroke();
-  } else {
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(210, 110);
-    ctx.lineTo(210, 52);
-    ctx.stroke();
-
-    ctx.fillStyle = "#facc15";
-    ctx.beginPath();
-    ctx.arc(210, 44, 18, 0, Math.PI * 2);
-    ctx.fill();
-
-    const bodyGrad = ctx.createRadialGradient(185, 210, 25, 210, 245, 125);
-    bodyGrad.addColorStop(0, "#ffffff");
-    bodyGrad.addColorStop(1, "#cbd5e1");
-    ctx.fillStyle = bodyGrad;
-    ctx.beginPath();
-    ctx.arc(210, 245, 118, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#0f172a";
-    ctx.beginPath();
-    ctx.roundRect(135, 190, 150, 105, 32);
-    ctx.fill();
-
-    ctx.fillStyle = "#38bdf8";
-    ctx.beginPath();
-    ctx.arc(178, 232, 15, 0, Math.PI * 2);
-    ctx.arc(242, 232, 15, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "#34d399";
-    ctx.lineWidth = 8;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(210, 256, 22, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.stroke();
-  }
-
-  return c.toDataURL("image/png");
-}
 
 function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   if (typeof MediaRecorder === "undefined") {
@@ -200,7 +98,7 @@ function pickBestVideoMimeType(): { mimeType: string; ext: string } {
   return { mimeType: "", ext: "mp4" };
 }
 
-function speakWithSpeechSynthesis(
+function speakNaturalDialogue(
   text: string,
   lang: StudioLang,
   speaker: "Çınar" | "Pıtırcık"
@@ -209,22 +107,14 @@ function speakWithSpeechSynthesis(
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-
-    const langPrefixMap: Record<StudioLang, string> = {
-      tr: "tr",
-      en: "en",
-      de: "de",
-      ar: "ar",
-    };
     const localeMap: Record<StudioLang, string> = {
       tr: "tr-TR",
       en: "en-US",
       de: "de-DE",
       ar: "ar-SA",
     };
-
     const voices = window.speechSynthesis.getVoices();
-    const prefix = langPrefixMap[lang] || "tr";
+    const prefix = lang;
     const matching = voices.filter((v) =>
       v.lang.toLowerCase().startsWith(prefix)
     );
@@ -236,10 +126,9 @@ function speakWithSpeechSynthesis(
           ? matching[1]
           : matching[0];
     }
-
     utter.lang = localeMap[lang] || "tr-TR";
-    utter.pitch = speaker === "Çınar" ? 1.3 : 1.46;
-    utter.rate = speaker === "Çınar" ? 1.05 : 1.12;
+    utter.pitch = speaker === "Çınar" ? 1.25 : 1.42;
+    utter.rate = 1.02;
     utter.volume = 1.0;
     window.speechSynthesis.speak(utter);
   } catch {
@@ -247,67 +136,7 @@ function speakWithSpeechSynthesis(
   }
 }
 
-function emitRecordedSpeechAudio(
-  audioCtx: AudioContext | null,
-  streamDest: MediaStreamAudioDestinationNode | null,
-  text: string,
-  speaker: "Çınar" | "Pıtırcık",
-  durationSec: number
-) {
-  if (!audioCtx || !streamDest) return;
-  try {
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
-    }
-
-    const now = audioCtx.currentTime;
-    const syllables = Math.max(
-      3,
-      Math.min(18, Math.round(text.trim().split(/\s+/).length * 1.4))
-    );
-    const spanSec = Math.max(0.4, Math.min(durationSec * 0.85, syllables * 0.22));
-    const step = spanSec / syllables;
-
-    const basePitch = speaker === "Çınar" ? 210 : 295;
-
-    for (let i = 0; i < syllables; i++) {
-      const start = now + i * step;
-      const dur = Math.max(0.08, step * 0.78);
-
-      const osc = audioCtx.createOscillator();
-      const formant = audioCtx.createBiquadFilter();
-      const gain = audioCtx.createGain();
-
-      osc.type = speaker === "Çınar" ? "triangle" : "sine";
-      const wordMod = ((i * 29) % 75) + Math.sin(i * 1.3) * 25;
-      osc.frequency.setValueAtTime(basePitch + wordMod, start);
-      osc.frequency.exponentialRampToValueAtTime(
-        Math.max(120, basePitch + wordMod * 0.82),
-        start + dur
-      );
-
-      formant.type = "bandpass";
-      formant.frequency.setValueAtTime(speaker === "Çınar" ? 950 : 1250, start);
-      formant.Q.setValueAtTime(2.2, start);
-
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(0.11, start + dur * 0.2);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-
-      osc.connect(formant);
-      formant.connect(gain);
-      gain.connect(streamDest);
-      gain.connect(audioCtx.destination);
-
-      osc.start(start);
-      osc.stop(start + dur + 0.02);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-function drawSceneWithAgentCharacters(params: {
+function drawCinematic3DFrame(params: {
   ctx: CanvasRenderingContext2D;
   sc: StudioSceneItem;
   sceneIndex: number;
@@ -315,11 +144,9 @@ function drawSceneWithAgentCharacters(params: {
   elapsedSec: number;
   sceneElapsedSec: number;
   sceneDurationSec: number;
-  theme: StudioTheme;
   speakerText: string;
   sceneImage?: HTMLImageElement;
-  cinarAgentImage?: HTMLImageElement;
-  pitircikAgentImage?: HTMLImageElement;
+  fallbackCharImage?: HTMLImageElement;
 }) {
   const {
     ctx,
@@ -329,11 +156,9 @@ function drawSceneWithAgentCharacters(params: {
     elapsedSec,
     sceneElapsedSec,
     sceneDurationSec,
-    theme,
     speakerText,
     sceneImage,
-    cinarAgentImage,
-    pitircikAgentImage,
+    fallbackCharImage,
   } = params;
 
   const w = 1280;
@@ -343,124 +168,74 @@ function drawSceneWithAgentCharacters(params: {
     Math.min(1, sceneElapsedSec / Math.max(0.1, sceneDurationSec))
   );
 
-  const camZoom = 1 + Math.sin(progress * Math.PI) * 0.035;
-  const camPanX = Math.sin(elapsedSec * 0.7 + sceneIndex) * 20;
+  // Sinematik kamera hareketi (Ken Burns yakınlaşma + yatay kaydırma)
+  const direction = sceneIndex % 2 === 0 ? 1 : -1;
+  const zoom = 1.02 + progress * 0.08;
+  const panX = direction * (progress - 0.5) * 44;
+  const panY = Math.sin(progress * Math.PI) * -14;
+
+  ctx.fillStyle = "#020617";
+  ctx.fillRect(0, 0, w, h);
 
   ctx.save();
-  ctx.translate(w / 2 + camPanX, h / 2);
-  ctx.scale(camZoom, camZoom);
+  ctx.translate(w / 2 + panX, h / 2 + panY);
+  ctx.scale(zoom, zoom);
   ctx.translate(-w / 2, -h / 2);
 
   if (sceneImage && sceneImage.complete && sceneImage.naturalWidth > 0) {
-    ctx.drawImage(sceneImage, -40, -40, w + 80, h + 80);
-    ctx.fillStyle = "rgba(2, 6, 23, 0.25)";
-    ctx.fillRect(-40, -40, w + 80, h + 80);
+    ctx.drawImage(sceneImage, 0, 0, w, h);
+  } else if (
+    fallbackCharImage &&
+    fallbackCharImage.complete &&
+    fallbackCharImage.naturalWidth > 0
+  ) {
+    ctx.drawImage(fallbackCharImage, 0, 0, w, h);
   } else {
-    const sky = ctx.createLinearGradient(0, 0, 0, h * 0.72);
-    if (theme === "Bilim & Uzay") {
-      sky.addColorStop(0, "#090d16");
-      sky.addColorStop(0.6, "#1e1b4b");
-      sky.addColorStop(1, "#4338ca");
-    } else if (theme === "Tarih & İcatlar") {
-      sky.addColorStop(0, "#d97706");
-      sky.addColorStop(0.6, "#fcd34d");
-      sky.addColorStop(1, "#fef3c7");
-    } else {
-      sky.addColorStop(0, "#0284c7");
-      sky.addColorStop(0.6, "#7dd3fc");
-      sky.addColorStop(1, "#fef08a");
-    }
-    ctx.fillStyle = sky;
-    ctx.fillRect(-40, -40, w + 80, h + 80);
-
-    ctx.fillStyle = "#fde047";
-    ctx.beginPath();
-    ctx.arc(1060, 125, 54 + Math.sin(elapsedSec * 3) * 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = theme === "Bilim & Uzay" ? "#0f172a" : "#16a34a";
-    ctx.fillRect(-40, 495, w + 80, h - 455);
-  }
-
-  const cinarActive = sc.speaker === "Çınar";
-  const cinarBob = cinarActive
-    ? Math.sin(elapsedSec * 7) * 10
-    : Math.sin(elapsedSec * 2.5) * 4;
-  const cx = 290;
-  const cy = 350 + cinarBob;
-
-  if (
-    cinarAgentImage &&
-    cinarAgentImage.complete &&
-    cinarAgentImage.naturalWidth > 0
-  ) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(cx - 105, cy - 120, 210, 240, 28);
-    ctx.clip();
-    ctx.drawImage(cinarAgentImage, cx - 105, cy - 120, 210, 240);
-    ctx.restore();
-
-    ctx.strokeStyle = cinarActive ? "#facc15" : "rgba(255,255,255,0.5)";
-    ctx.lineWidth = cinarActive ? 5 : 2;
-    ctx.beginPath();
-    ctx.roundRect(cx - 105, cy - 120, 210, 240, 28);
-    ctx.stroke();
-  }
-
-  const pitActive = sc.speaker === "Pıtırcık";
-  const pitBob = pitActive
-    ? Math.sin(elapsedSec * 8) * 12
-    : Math.sin(elapsedSec * 3.5) * 6;
-  const px = 990;
-  const py = 350 + pitBob;
-
-  if (
-    pitircikAgentImage &&
-    pitircikAgentImage.complete &&
-    pitircikAgentImage.naturalWidth > 0
-  ) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(px - 105, py - 120, 210, 240, 28);
-    ctx.clip();
-    ctx.drawImage(pitircikAgentImage, px - 105, py - 120, 210, 240);
-    ctx.restore();
-
-    ctx.strokeStyle = pitActive ? "#38bdf8" : "rgba(255,255,255,0.5)";
-    ctx.lineWidth = pitActive ? 5 : 2;
-    ctx.beginPath();
-    ctx.roundRect(px - 105, py - 120, 210, 240, 28);
-    ctx.stroke();
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, "#0f172a");
+    grad.addColorStop(1, "#1e293b");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
   }
 
   ctx.restore();
 
-  ctx.fillStyle = "rgba(2, 6, 23, 0.65)";
-  ctx.fillRect(0, 0, w, 46);
+  // Alt sinematik karartma (altyazı okunabilirliği için)
+  const bottomFade = ctx.createLinearGradient(0, h - 180, 0, h);
+  bottomFade.addColorStop(0, "rgba(2, 6, 23, 0)");
+  bottomFade.addColorStop(1, "rgba(2, 6, 23, 0.88)");
+  ctx.fillStyle = bottomFade;
+  ctx.fillRect(0, h - 180, w, 180);
+
+  // Üst ince sahne bilgisi
+  ctx.fillStyle = "rgba(2, 6, 23, 0.45)";
+  ctx.fillRect(0, 0, w, 40);
   ctx.fillStyle = "#fde047";
-  ctx.font = "bold 17px sans-serif";
+  ctx.font = "bold 15px sans-serif";
   ctx.fillText(
-    `${sc.act_name}  •  Sahne ${sc.scene_number}/${totalScenes}  •  ${Math.floor(
+    `${sc.act_name} • Sahne ${sc.scene_number}/${totalScenes} • ${Math.floor(
       elapsedSec
     )} sn`,
     24,
-    29
+    26
   );
 
+  // Dinamik kelime kelime altyazı
   const words = speakerText ? speakerText.split(/\s+/) : [];
   const visibleCount = Math.max(
     1,
-    Math.min(words.length, Math.floor(progress * words.length * 1.4))
+    Math.min(words.length, Math.floor(progress * words.length * 1.35))
   );
   const sub = words.slice(0, visibleCount).join(" ");
 
-  ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
-  ctx.fillRect(96, 618, 1088, 72);
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 22px sans-serif";
+  ctx.fillStyle = "#facc15";
+  ctx.font = "bold 20px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(`${sc.speaker}: ${sub.slice(0, 98)}`, w / 2, 662);
+  ctx.fillText(sc.speaker, w / 2, h - 76);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "600 24px sans-serif";
+  ctx.fillText(sub.slice(0, 92), w / 2, h - 40);
   ctx.textAlign = "left";
 }
 
@@ -501,18 +276,14 @@ export default function AnimationStudioPage() {
     cinar: {
       characterKey: "cinar",
       name: "Çınar",
-      agentStatus: "ready",
-      promptSummary: "6-9 yaş meraklı çocuk karakter görseli",
+      promptSummary: "Imagen 3 • 3D Pixar Macera Kaşifi",
       imageUrl: null,
-      updatedAt: "",
     },
     pitircik: {
       characterKey: "pitircik",
       name: "Pıtırcık",
-      agentStatus: "ready",
-      promptSummary: "6-9 yaş keşif arkadaşı karakter görseli",
+      promptSummary: "Imagen 3 • 3D Işıltılı Doğa Dostu",
       imageUrl: null,
-      updatedAt: "",
     },
   });
   const [audioByScene, setAudioByScene] = useState<
@@ -565,64 +336,33 @@ export default function AnimationStudioPage() {
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || "Karakter Görsel Agentı görsel üretemedi.");
+        return;
+      }
 
       setCharacterAssets((prev) => {
         const next = { ...prev };
-        for (const key of keysToRun) {
-          const item = Array.isArray(data?.assets)
-            ? data.assets.find(
-                (a: { characterKey?: string }) => a.characterKey === key
-              )
-            : null;
-          next[key] = {
-            characterKey: key,
-            name: key === "cinar" ? "Çınar" : "Pıtırcık",
-            agentStatus: "ready",
-            promptSummary:
-              item?.promptSummary ||
-              `${theme} / ${topic.trim()} için ${
-                key === "cinar" ? "Çınar" : "Pıtırcık"
-              } görsel ajanı çıktısı`,
-            imageUrl:
-              item?.imageUrl ||
-              prev[key].imageUrl ||
-              createFallbackCharacterPortrait(key),
-            updatedAt: new Date().toLocaleTimeString("tr-TR"),
-          };
+        for (const item of data.assets || []) {
+          const key = item.characterKey as "cinar" | "pitircik";
+          if (key === "cinar" || key === "pitircik") {
+            next[key] = {
+              characterKey: key,
+              name: key === "cinar" ? "Çınar" : "Pıtırcık",
+              promptSummary: item.promptSummary || prev[key].promptSummary,
+              imageUrl: item.imageUrl || prev[key].imageUrl,
+            };
+          }
         }
         return next;
       });
 
       setStageBanner(
-        targetKey
-          ? `${
-              targetKey === "cinar" ? "Çınar" : "Pıtırcık"
-            } karakter görseli ayrı AI Agent ile güncellendi.`
-          : "Çınar ve Pıtırcık karakter görselleri ayrı AI Agent ile hazırlandı."
+        "Imagen 3 Karakter Agentı ile 3D Pixar karakter görselleri oluşturuldu."
       );
     } catch {
-      setCharacterAssets((prev) => ({
-        ...prev,
-        cinar: {
-          ...prev.cinar,
-          agentStatus: "ready",
-          imageUrl:
-            prev.cinar.imageUrl || createFallbackCharacterPortrait("cinar"),
-          updatedAt: new Date().toLocaleTimeString("tr-TR"),
-        },
-        pitircik: {
-          ...prev.pitircik,
-          agentStatus: "ready",
-          imageUrl:
-            prev.pitircik.imageUrl ||
-            createFallbackCharacterPortrait("pitircik"),
-          updatedAt: new Date().toLocaleTimeString("tr-TR"),
-        },
-      }));
-      setStageBanner(
-        "Karakter görselleri yerel ajan üreticisiyle hazırlandı."
-      );
+      setErrorMsg("Karakter Görsel Agentı servisine bağlanılamadı.");
     } finally {
       setGeneratingCharAgent(false);
     }
@@ -735,7 +475,11 @@ export default function AnimationStudioPage() {
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || "3D sahne üretimi başarısız oldu.");
+        return;
+      }
 
       setRenderByScene((prev) => {
         const next = { ...prev };
@@ -743,8 +487,8 @@ export default function AnimationStudioPage() {
           next[item.scene_number] = {
             video_url: item.video_url,
             preview_image_url: item.preview_image_url || null,
-            render_mode: item.render_mode || "agent-character-scene",
-            render_status: item.render_status || "ready",
+            render_mode: item.render_mode || "Imagen-3 3D Cinema",
+            render_status: item.render_status || "completed",
           };
         }
         return next;
@@ -752,11 +496,11 @@ export default function AnimationStudioPage() {
 
       setStageBanner(
         targetSceneNumber !== null
-          ? `Sahne #${targetSceneNumber} için sahne paketi güncellendi.`
-          : `${scenes.length} sahne için sahne render paketi hazırlandı.`
+          ? `Sahne #${targetSceneNumber} için tam ekran 3D animasyon karesi üretildi.`
+          : `${data.totalScenesRendered} sahne için tam ekran 3D animasyon kareleri üretildi.`
       );
     } catch {
-      setErrorMsg("Sahne render servisine ulaşılamadı.");
+      setErrorMsg("3D Sahne Render Agentı servisine ulaşılamadı.");
     } finally {
       setRenderingScenes(false);
       setRenderingSceneNo(null);
@@ -801,11 +545,22 @@ export default function AnimationStudioPage() {
 
   async function handleBuildAndExportVideo() {
     if (!episodeCode || scenes.length === 0 || buildingVideo) return;
+
+    const hasRenderedScenes = scenes.some(
+      (sc) => Boolean(renderByScene[sc.scene_number]?.preview_image_url)
+    );
+    if (!hasRenderedScenes && !characterAssets.cinar.imageUrl) {
+      setErrorMsg(
+        "Önce '3D Sahne Üretimine Geç' butonuna basarak tam ekran 3D sahneleri üretin."
+      );
+      return;
+    }
+
     setBuildingVideo(true);
     stopRecordingRef.current = false;
     setErrorMsg(null);
     setStageBanner(null);
-    setVideoProgressText("Karakter ajan görselleri ve ses kanalı hazırlanıyor...");
+    setVideoProgressText("3D AI sahneleri ve ses kanalı birleştiriliyor...");
 
     try {
       const manifestRes = await fetch("/api/studio/export-video", {
@@ -834,19 +589,6 @@ export default function AnimationStudioPage() {
         return;
       }
 
-      const cinarUrl =
-        characterAssets.cinar.imageUrl ||
-        createFallbackCharacterPortrait("cinar");
-      const pitircikUrl =
-        characterAssets.pitircik.imageUrl ||
-        createFallbackCharacterPortrait("pitircik");
-
-      setCharacterAssets((prev) => ({
-        ...prev,
-        cinar: { ...prev.cinar, imageUrl: cinarUrl },
-        pitircik: { ...prev.pitircik, imageUrl: pitircikUrl },
-      }));
-
       const loadImg = async (url?: string | null) => {
         if (!url) return undefined;
         try {
@@ -862,8 +604,10 @@ export default function AnimationStudioPage() {
         }
       };
 
-      const cinarAgentImg = await loadImg(cinarUrl);
-      const pitircikAgentImg = await loadImg(pitircikUrl);
+      const cinarFallbackImg = await loadImg(characterAssets.cinar.imageUrl);
+      const pitircikFallbackImg = await loadImg(
+        characterAssets.pitircik.imageUrl
+      );
 
       const loadedSceneImgs: Record<number, HTMLImageElement | undefined> = {};
       for (const sc of scenes) {
@@ -897,9 +641,9 @@ export default function AnimationStudioPage() {
       const recorder = mimeType
         ? new MediaRecorder(stream, {
             mimeType,
-            videoBitsPerSecond: 3_000_000,
+            videoBitsPerSecond: 4_000_000,
           })
-        : new MediaRecorder(stream, { videoBitsPerSecond: 3_000_000 });
+        : new MediaRecorder(stream, { videoBitsPerSecond: 4_000_000 });
 
       const chunks: BlobPart[] = [];
       recorder.ondataavailable = (ev) => {
@@ -932,23 +676,20 @@ export default function AnimationStudioPage() {
           durationMode === "FULL_8M" ? Number(sc.duration_sec || 10) : 2.5;
 
         if (voiceEnabled) {
-          emitRecordedSpeechAudio(
-            audioCtx,
-            audioDest,
-            dialogue,
-            sc.speaker,
-            actualSceneSec
-          );
           const audioDataUrl = audioByScene[sc.scene_number]?.audio_url;
-          if (audioDataUrl && audioDataUrl.startsWith("data:audio/")) {
+          if (audioDataUrl && audioDataUrl.startsWith("data:audio/") && audioCtx && audioDest) {
             try {
               const audioEl = new Audio(audioDataUrl);
+              audioEl.crossOrigin = "anonymous";
+              const srcNode = audioCtx.createMediaElementSource(audioEl);
+              srcNode.connect(audioDest);
+              srcNode.connect(audioCtx.destination);
               await audioEl.play();
             } catch {
-              speakWithSpeechSynthesis(dialogue, previewLang, sc.speaker);
+              speakNaturalDialogue(dialogue, previewLang, sc.speaker);
             }
           } else {
-            speakWithSpeechSynthesis(dialogue, previewLang, sc.speaker);
+            speakNaturalDialogue(dialogue, previewLang, sc.speaker);
           }
         }
 
@@ -961,7 +702,7 @@ export default function AnimationStudioPage() {
             break;
           }
 
-          drawSceneWithAgentCharacters({
+          drawCinematic3DFrame({
             ctx,
             sc,
             sceneIndex: i,
@@ -969,16 +710,17 @@ export default function AnimationStudioPage() {
             elapsedSec: elapsedSec + sceneElapsed,
             sceneElapsedSec: sceneElapsed,
             sceneDurationSec: actualSceneSec,
-            theme,
             speakerText: dialogue,
             sceneImage: loadedSceneImgs[sc.scene_number],
-            cinarAgentImage: cinarAgentImg,
-            pitircikAgentImage: pitircikAgentImg,
+            fallbackCharImage:
+              sc.speaker === "Çınar" ? cinarFallbackImg : pitircikFallbackImg,
           });
 
           setVideoProgressText(
             `${
-              durationMode === "FULL_8M" ? "8 Dakika Video" : "Hızlı Önizleme"
+              durationMode === "FULL_8M"
+                ? "8 Dakika 3D Sinema Render"
+                : "Hızlı Önizleme"
             }: Sahne ${i + 1}/${scenes.length} (${Math.floor(
               elapsedSec + sceneElapsed
             )} sn)...`
@@ -1015,7 +757,7 @@ export default function AnimationStudioPage() {
       setExportedVideoExt(ext);
       setExportedVideoUrl(url);
       setStageBanner(
-        `${episodeCode} için ${scenes.length} sahnelik sesli video (${Math.round(
+        `${episodeCode} için ${scenes.length} sahnelik 3D animasyon filmi (${Math.round(
           elapsedSec
         )} sn) ve SRT altyazısı oluşturuldu.`
       );
@@ -1114,7 +856,7 @@ export default function AnimationStudioPage() {
                 3D Çocuk Animasyon Stüdyosu (6–9 Yaş)
               </h1>
               <p className="text-[11px] text-slate-400">
-                Ayrı Karakter Görsel Agentı • Ses Kanallı Video Üretimi • Önce Türkçe, Sonra Çok Dilli
+                Imagen 3 Karakter Agentı • Tam Ekran 3D Sahne Agentı • Doğal Seslendirme Hattı
               </p>
             </div>
           </div>
@@ -1134,7 +876,7 @@ export default function AnimationStudioPage() {
             <div className="flex items-center gap-2">
               <Bot className="w-4 h-4 text-sky-400" />
               <h2 className="text-sm font-black text-white">
-                Karakter Görsel Agentı (Ayrı Ajan Hattı)
+                Agent 1: Karakter Tasarım Agentı (Imagen 3 — 3D Pixar Kalitesi)
               </h2>
             </div>
 
@@ -1147,8 +889,8 @@ export default function AnimationStudioPage() {
               <RefreshCw className="w-3.5 h-3.5" />
               <span>
                 {generatingCharAgent
-                  ? "Karakter Ajanı Çalışıyor..."
-                  : "Tüm Karakter Görsellerini Ajanla Üret"}
+                  ? "Imagen 3 Karakterleri Üretiyor..."
+                  : "3D Karakter Görsellerini Üret"}
               </span>
             </button>
           </div>
@@ -1167,12 +909,12 @@ export default function AnimationStudioPage() {
                     {asset.imageUrl ? (
                       <img
                         src={asset.imageUrl}
-                        alt={`${char.name} ajan görseli`}
-                        className="w-16 h-16 rounded-xl object-cover shrink-0 border border-sky-400/30"
+                        alt={`${char.name} 3D görseli`}
+                        className="w-20 h-20 rounded-xl object-cover shrink-0 border border-sky-400/40"
                       />
                     ) : (
-                      <div className="w-16 h-16 rounded-xl bg-slate-900 border border-white/10 text-sky-300 flex items-center justify-center shrink-0">
-                        <Users className="w-6 h-6" />
+                      <div className="w-20 h-20 rounded-xl bg-slate-900 border border-white/10 text-sky-300 flex items-center justify-center shrink-0">
+                        <Users className="w-7 h-7" />
                       </div>
                     )}
 
@@ -1200,7 +942,7 @@ export default function AnimationStudioPage() {
                     disabled={generatingCharAgent}
                     className="shrink-0 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold px-3 py-1.5 rounded-lg text-[11px] transition"
                   >
-                    Ajanla Üret
+                    Yeniden Üret
                   </button>
                 </div>
               );
@@ -1215,10 +957,10 @@ export default function AnimationStudioPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-amber-300 font-extrabold text-xs">
               <Sparkles className="w-4 h-4" />
-              <span>8 Dakikalık (480 sn) Bölüm Senaryo & Sahne Hattı</span>
+              <span>Agent 2: 8 Dakikalık (480 sn) 3D Macera Senaryosu</span>
             </span>
             <span className="text-[11px] text-slate-400">
-              Character Agent → Script → Audio Stream → Video Export
+              3D Karakterler → 3D Sahneler → Doğal Ses → Sinema Filmi
             </span>
           </div>
 
@@ -1325,7 +1067,7 @@ export default function AnimationStudioPage() {
                   <span>
                     {synthesizingAudio
                       ? "Sesler Hazırlanıyor..."
-                      : "Seslendirme (TTS) Adımına Geç"}
+                      : "1. Seslendirme (TTS)"}
                   </span>
                 </button>
 
@@ -1338,8 +1080,8 @@ export default function AnimationStudioPage() {
                   <Video className="w-4 h-4" />
                   <span>
                     {renderingScenes && renderingSceneNo === null
-                      ? "Sahneler Üretiliyor..."
-                      : "Sahne Üretimine Geç"}
+                      ? "Imagen 3 3D Sahneleri Üretiyor..."
+                      : "2. 3D Sahne Üretimine Geç"}
                   </span>
                 </button>
 
@@ -1353,7 +1095,7 @@ export default function AnimationStudioPage() {
                   <span>
                     {publishingYoutube
                       ? "Taslak Hazırlanıyor..."
-                      : "YouTube Taslak Yayın (COPPA)"}
+                      : "YouTube Taslak (COPPA)"}
                   </span>
                 </button>
 
@@ -1375,7 +1117,7 @@ export default function AnimationStudioPage() {
                     onChange={(e) => setVoiceEnabled(e.target.checked)}
                     className="accent-amber-400"
                   />
-                  <span>Ses Kanalı Aktif</span>
+                  <span>Seslendirme Aktif</span>
                 </label>
 
                 {!buildingVideo ? (
@@ -1385,7 +1127,7 @@ export default function AnimationStudioPage() {
                     className="inline-flex items-center gap-1.5 bg-violet-400 hover:bg-violet-300 text-slate-950 font-extrabold px-4 py-2.5 rounded-xl transition"
                   >
                     <Clapperboard className="w-4 h-4" />
-                    <span>Videoyu Oluştur</span>
+                    <span>3. 3D Filmi Oluştur</span>
                   </button>
                 ) : (
                   <button
@@ -1404,7 +1146,7 @@ export default function AnimationStudioPage() {
                   className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white border border-white/15 font-extrabold px-4 py-2.5 rounded-xl transition"
                 >
                   <Download className="w-4 h-4 text-amber-300" />
-                  <span>JSON Paketini İndir</span>
+                  <span>JSON Paket</span>
                 </button>
               </div>
             </div>
@@ -1426,7 +1168,7 @@ export default function AnimationStudioPage() {
               <div className="rounded-2xl bg-slate-900 border border-violet-400/30 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-black text-white">
-                    Oluşturulan Video ve Altyazı Çıktısı
+                    Oluşturulan 3D Animasyon Filmi ve Altyazı Çıktısı
                   </h3>
                   <div className="flex flex-wrap items-center gap-2">
                     {exportedVideoUrl && (
@@ -1598,18 +1340,15 @@ export default function AnimationStudioPage() {
                       <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/25 p-2.5 space-y-1.5 text-[11px]">
                         <div className="flex items-center justify-between text-emerald-200 font-bold">
                           <span>
-                            Render: {renderMeta.render_status} (
+                            3D Render: {renderMeta.render_status} (
                             {renderMeta.render_mode})
                           </span>
                         </div>
-                        <p className="font-mono text-[10px] text-emerald-300/90 break-all">
-                          {renderMeta.video_url}
-                        </p>
                         {renderMeta.preview_image_url && (
                           <img
                             src={renderMeta.preview_image_url}
-                            alt={`Sahne #${sc.scene_number} önizleme`}
-                            className="w-full h-36 object-cover rounded-lg border border-white/10"
+                            alt={`Sahne #${sc.scene_number} 3D render`}
+                            className="w-full h-44 object-cover rounded-lg border border-white/10"
                           />
                         )}
                       </div>
@@ -1617,7 +1356,7 @@ export default function AnimationStudioPage() {
 
                     <div className="rounded-xl bg-slate-950 border border-white/10 p-2.5 space-y-1 text-[11px] text-slate-400">
                       <p>
-                        <strong className="text-slate-200">Görsel Prompt:</strong>{" "}
+                        <strong className="text-slate-200">3D Sahne Prompt:</strong>{" "}
                         {sc.visual_prompt_3d}
                       </p>
                       <p>
@@ -1637,8 +1376,8 @@ export default function AnimationStudioPage() {
                         <span>
                           {renderingScenes &&
                           renderingSceneNo === sc.scene_number
-                            ? "Üretiliyor..."
-                            : "Bu Sahneyi Üret"}
+                            ? "Imagen 3 Üretiyor..."
+                            : "Bu Sahneyi 3D Üret"}
                         </span>
                       </button>
                     </div>
