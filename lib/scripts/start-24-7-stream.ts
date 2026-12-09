@@ -3,7 +3,7 @@ import {
   buildFfmpegRtmpArgs,
   getActiveStreamBulletins,
   getDefaultStreamConfig,
-} from "../lib/stream-worker";
+} from "../stream-worker";
 
 const config = getDefaultStreamConfig();
 const fallbackClipPath =
